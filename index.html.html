@@ -1,0 +1,1614 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>貨櫃場裝卸船清單分析工具</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans TC -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+  <!-- SheetJS for Excel/CSV Parsing -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans TC', 'system-ui', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    .drop-zone-active {
+      border-color: #0284c7 !important;
+      background-color: #e0f2fe !important;
+      transform: scale(1.01);
+    }
+    .stat-card {
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .stat-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 15px -3px rgba(15, 23, 42, 0.08), 0 4px 6px -4px rgba(15, 23, 42, 0.04);
+    }
+    .stat-card-active {
+      ring-width: 2px;
+      border-color: #0284c7;
+      box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.18);
+    }
+    /* Custom scrollbar for tables */
+    .table-scroll::-webkit-scrollbar {
+      height: 8px;
+      width: 8px;
+    }
+    .table-scroll::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 4px;
+    }
+    .table-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 4px;
+    }
+    .table-scroll::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased flex flex-col">
+
+  <!-- Toast 通知容器 (取代 alert) -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- 頂部導覽列 -->
+  <header class="bg-slate-900 text-white shadow-lg sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center shrink-0">
+          <!-- Container / Ship SVG Icon -->
+          <svg class="w-6 h-6 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 15l9 4 9-4M3 11l9 4 9-4m-9-7l9 4-9 4-9-4 9-4z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2">
+            貨櫃場裝卸船清單分析工具
+            <span class="hidden sm:inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30">本機瀏覽器解析</span>
+          </h1>
+          <p class="text-xs text-slate-400">第一分頁：卸船（Discharge）｜ 第二分頁：裝船（Load）｜ 裝卸分開統計、不加總</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <button id="btnLoadDemo" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+          載入範例資料
+        </button>
+        <button id="btnReset" type="button" class="hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          清除重傳
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主內容區 -->
+  <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6 flex-1">
+
+    <!-- 檔案上傳區 -->
+    <section id="uploadSection" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">
+      <div
+        id="dropZone"
+        class="border-2 border-dashed border-slate-300 rounded-xl bg-slate-50/70 p-8 sm:p-10 text-center transition-all duration-200 cursor-pointer hover:border-sky-400 hover:bg-sky-50/40"
+      >
+        <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+        <div class="w-14 h-14 mx-auto mb-4 rounded-2xl bg-sky-100 text-sky-600 flex items-center justify-center">
+          <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+          </svg>
+        </div>
+        <h2 class="text-base sm:text-lg font-bold text-slate-800 mb-1">
+          拖曳 Excel / CSV 檔案至此，或 <span class="text-sky-600 underline underline-offset-4">點擊選擇檔案</span>
+        </h2>
+        <p class="text-xs sm:text-sm text-slate-500 max-w-xl mx-auto">
+          支援 <code class="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700 font-mono">.xlsx</code>、
+          <code class="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700 font-mono">.xls</code>、
+          <code class="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700 font-mono">.csv</code>。
+          檔案完全於您的瀏覽器本機端解析，不會上傳至任何伺服器。
+        </p>
+
+        <div class="mt-6 flex flex-wrap justify-center gap-2 text-xs text-slate-600">
+          <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 shadow-sm">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            第 1 分頁：卸船（Discharge）
+          </span>
+          <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 shadow-sm">
+            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+            第 2 分頁：裝船（Load）
+          </span>
+          <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 shadow-sm">
+            <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+            自動去除 <code class="font-mono">&lt;br&gt;</code> 標籤防呆比對
+          </span>
+        </div>
+      </div>
+
+      <!-- 規則速查摺疊說明 -->
+      <details class="mt-4 group">
+        <summary class="text-xs sm:text-sm font-medium text-slate-600 hover:text-sky-700 cursor-pointer flex items-center gap-1.5 select-none">
+          <svg class="w-4 h-4 transition-transform group-open:rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+          檢視欄位解析與卸船 OOG 儲位規劃規則
+        </summary>
+        <div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-600 bg-slate-50 rounded-xl p-4 border border-slate-200">
+          <div class="space-y-1.5">
+            <p class="font-bold text-slate-800">共同統計規則（卸船、裝船分開顯示）</p>
+            <ul class="list-disc list-inside space-y-1">
+              <li><b>危險櫃 (DG)</b>：<code>IMO Class</code> 有數值。</li>
+              <li><b>冷凍櫃 (RF)</b>：<code>Reefer Degree</code> 非空值（包含 <code>+0C</code> 等溫度字串）。</li>
+              <li><b>超規櫃 (OOG)</b>：<code>OOG Top/Left/Right/Front/Back</code> 任一方向 <code>≠ 0</code>。</li>
+              <li><b>空櫃 (Empty)</b>：<code>F/E</code> 為 <code>E</code>。</li>
+            </ul>
+          </div>
+          <div class="space-y-1.5">
+            <p class="font-bold text-slate-800">卸船 OOG 儲位規劃 & 裝船額外檢核</p>
+            <ul class="list-disc list-inside space-y-1">
+              <li><b>OOG 常見櫃型</b>：<code>45U*</code>（45呎開頂）、<code>42U*</code>（42呎開頂）、<code>45P*</code>（45呎平板）、<code>42P*</code>（42呎平板）。</li>
+              <li><b>未超高超規櫃</b>：<code>Top = 0</code> 但左/右/前/後任一 <code>≠ 0</code> → I 櫃「上板」、O/X 櫃「落地」（顯示四向數值）。</li>
+              <li><b>超高超低板</b>：45呎（<code>45U*</code>/<code>45P*</code>/<code>45*</code>）<code>Top &gt; 130</code> 或 42呎（<code>42U*</code>/<code>42P*</code>/<code>42*</code>）<code>Top &gt; 150</code>；O/X 櫃「需使用超低板」、I 櫃「落地」。</li>
+              <li><b>超寬兩格子</b>：<code>Left + Right &gt; 50</code>；O/X 櫃標示「上板」＋「放置於兩格子中間」（分開顯示）、I 櫃不需超低板則「上板」。同時符合則多重標示。</li>
+              <li><b>重量檢核 (Gross WT)</b>：單位為公斤；原需「落地」但 <code>&gt; 35,000 kg</code>（超過 35 公噸 RS 最大荷重），自動改套用上板規則。</li>
+              <li><b>裝船檢核</b>：未配艙（<code>Plan&lt;/br&gt;Vessel</code> 空白）、未進站（非 <code>Y</code> 開頭）、Hold（<code>Y</code>）、未儀檢（<code>Y/R/S</code>）。</li>
+            </ul>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- 檔案資訊條（解析後顯示） -->
+    <div id="fileInfoBar" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span id="infoFileName" class="text-sm font-bold text-slate-800 truncate"></span>
+            <span id="infoDemoBadge" class="hidden text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">範例資料</span>
+          </div>
+          <p id="infoSheetMeta" class="text-xs text-slate-500"></p>
+        </div>
+      </div>
+      <div class="text-xs text-slate-500 shrink-0">
+        解析時間：<span id="infoParsedTime" class="font-mono font-medium text-slate-700"></span>
+      </div>
+    </div>
+
+    <!-- 結果顯示區 -->
+    <div id="resultsContainer" class="hidden space-y-8">
+
+      <!-- ===================================== -->
+      <!-- 區塊一：卸船（Discharge）              -->
+      <!-- ===================================== -->
+      <section class="space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 border-b border-slate-300 pb-3">
+          <div class="flex items-center gap-3">
+            <span class="w-2.5 h-8 rounded-full bg-emerald-500"></span>
+            <div>
+              <h2 class="text-xl font-bold text-slate-900 flex items-center gap-2">
+                卸船資料（Discharge）
+                <span id="dischargeSheetName" class="text-xs font-medium px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">工作表1</span>
+              </h2>
+              <p class="text-xs text-slate-500">獨立統計，不與裝船加總</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-slate-500">卸船總櫃數</span>
+            <span id="dischargeTotalCount" class="text-2xl font-extrabold font-mono text-slate-900">0</span>
+            <span class="text-xs text-slate-500">櫃</span>
+          </div>
+        </div>
+
+        <!-- 卸船 4 項統計卡片 -->
+        <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4" id="dischargeStatsGrid">
+          <!-- JS 動態渲染 -->
+        </div>
+
+        <!-- 卸船明細表格（點擊上方卡片切換） -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="px-5 py-3.5 bg-slate-800 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="text-sm sm:text-base font-bold">卸船貨櫃明細</h3>
+                <span id="dischargeDetailBadge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/30 text-emerald-200 border border-emerald-400/30">危險櫃 (DG)：0 櫃</span>
+              </div>
+              <p id="dischargeDetailDesc" class="text-xs text-slate-300 mt-0.5">點擊上方卡片切換檢核項目</p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <input
+                id="dischargeSearchInput"
+                type="text"
+                placeholder="搜尋櫃號..."
+                class="px-3 py-1.5 rounded-lg text-xs text-slate-900 bg-white border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-400 w-40 sm:w-48"
+              />
+              <button id="btnExportDischargeDetail" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                匯出 CSV
+              </button>
+            </div>
+          </div>
+          <div id="dischargeDetailTableContainer" class="table-scroll overflow-x-auto max-h-[500px]">
+            <!-- JS 動態渲染 -->
+          </div>
+        </div>
+
+        <!-- 卸船 OOG 儲位規劃模組 -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="px-5 py-4 bg-slate-800 text-white flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold flex items-center gap-2">
+                <svg class="w-5 h-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+                卸船 OOG 儲位規劃模組
+              </h3>
+              <p class="text-xs text-slate-300 mt-0.5">依 CNTR QFR（I/O/X）、ISO Type（42/45呎）與五方向超規數值自動判斷卸船位置</p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button id="btnExportDischargeOOG" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                匯出 OOG CSV
+              </button>
+            </div>
+          </div>
+
+          <!-- 分類篩選徽章 -->
+          <div id="oogBadgeBar" class="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2">
+            <!-- JS 動態渲染 -->
+          </div>
+
+          <!-- OOG 表格 -->
+          <div id="oogTableContainer" class="table-scroll overflow-x-auto">
+            <!-- JS 動態渲染 -->
+          </div>
+        </div>
+
+        <!-- 卸船一般平板重櫃（42P/45P 非超規）檢核模組 -->
+        <div class="bg-white rounded-2xl shadow-sm border border-cyan-200 overflow-hidden">
+          <div class="px-5 py-3.5 bg-cyan-900 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold flex items-center gap-2">
+                <svg class="w-4 h-4 text-cyan-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                </svg>
+                卸船一般平板重櫃（42P / 45P 非超規櫃）
+              </h3>
+              <p class="text-xs text-cyan-200 mt-0.5">無法進入自動儲區，預設建議「落地」；若 Gross WT &gt; 35,000 kg（超過 RS 最大荷重）則改建議「上板」</p>
+            </div>
+            <button id="btnExportNormalFlatRack" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-cyan-600 hover:bg-cyan-500 text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              匯出 CSV
+            </button>
+          </div>
+          <div id="normalFlatRackContainer" class="table-scroll overflow-x-auto">
+            <!-- JS 動態渲染 -->
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================== -->
+      <!-- 區塊二：裝船（Load）                  -->
+      <!-- ===================================== -->
+      <section class="space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 border-b border-slate-300 pb-3">
+          <div class="flex items-center gap-3">
+            <span class="w-2.5 h-8 rounded-full bg-indigo-500"></span>
+            <div>
+              <h2 class="text-xl font-bold text-slate-900 flex items-center gap-2">
+                裝船資料（Load）
+                <span id="loadSheetName" class="text-xs font-medium px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800">工作表2</span>
+              </h2>
+              <p class="text-xs text-slate-500">獨立統計，不與卸船加總｜點擊任一卡片可檢視對應明細</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-slate-500">裝船總櫃數</span>
+            <span id="loadTotalCount" class="text-2xl font-extrabold font-mono text-slate-900">0</span>
+            <span class="text-xs text-slate-500">櫃</span>
+          </div>
+        </div>
+
+        <!-- 裝船基本 4 項統計卡片 -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" id="loadBasicStatsGrid">
+          <!-- JS 動態渲染 -->
+        </div>
+
+        <!-- 裝船額外 4 項檢核卡片 -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" id="loadExtraStatsGrid">
+          <!-- JS 動態渲染 -->
+        </div>
+
+        <!-- 裝船細部統計：未配艙 QFR & 未進站實際位置 -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="bg-white rounded-2xl shadow-sm border border-orange-200 p-4 sm:p-5">
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <h3 class="text-sm font-bold text-slate-800">未配艙 CNTR QFR 分布</h3>
+              <span id="unplannedTotalBadge" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-800">0 櫃</span>
+            </div>
+            <div id="unplannedQfrGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <!-- JS 動態渲染 -->
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl shadow-sm border border-violet-200 p-4 sm:p-5">
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <h3 class="text-sm font-bold text-slate-800">未進站貨櫃實際位置統計</h3>
+              <span id="notInYardTotalBadge" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-800">0 櫃</span>
+            </div>
+            <div id="notInYardLocStats" class="space-y-1.5 max-h-48 overflow-y-auto table-scroll">
+              <!-- JS 動態渲染 -->
+            </div>
+          </div>
+        </div>
+
+        <!-- 裝船明細表格 -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="px-5 py-3.5 bg-slate-800 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="text-sm sm:text-base font-bold">裝船檢核明細</h3>
+                <span id="loadDetailBadge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-500/30 text-indigo-200 border border-indigo-400/30">未配艙：0 櫃</span>
+              </div>
+              <p id="loadDetailDesc" class="text-xs text-slate-300 mt-0.5">點擊上方卡片切換檢核項目</p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <input
+                id="loadSearchInput"
+                type="text"
+                placeholder="搜尋櫃號..."
+                class="px-3 py-1.5 rounded-lg text-xs text-slate-900 bg-white border border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-400 w-40 sm:w-48"
+              />
+              <button id="btnExportLoadDetail" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                匯出 CSV
+              </button>
+            </div>
+          </div>
+          <div id="loadDetailTableContainer" class="table-scroll overflow-x-auto max-h-[500px]">
+            <!-- JS 動態渲染 -->
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <footer class="bg-white border-t border-slate-200 mt-10 py-4 px-4 text-center text-xs text-slate-400">
+    貨櫃場裝卸船清單分析工具 ｜ 所有資料皆於本機瀏覽器解析處理，確保作業資料安全。
+  </footer>
+
+  <script>
+    // =========================================================================
+    // 全域狀態管理
+    // =========================================================================
+    const state = {
+      fileName: '',
+      isDemo: false,
+      discharge: { sheetName: '工作表1', rows: [], stats: null, oogPlans: [], normalFlatRacks: [], buckets: {} },
+      load: { sheetName: '工作表2', rows: [], stats: null, buckets: {} },
+      activeOogFilter: 'ALL',
+      activeDischargeKey: 'dg',
+      dischargeSearchQuery: '',
+      activeLoadKey: 'unplanned',
+      loadSearchQuery: ''
+    };
+
+    // 卸船統計項目定義
+    const DISCHARGE_METRIC_DEFS = [
+      { key: 'dg', label: '危險櫃 (DG)', desc: 'IMO Class 有數值', color: 'rose' },
+      { key: 'rf', label: '冷凍櫃 (RF)', desc: 'Reefer Degree 非空 (含 +0C)', color: 'sky' },
+      { key: 'oog', label: '超規櫃 (OOG)', desc: '五方向任一 ≠ 0', color: 'amber' },
+      { key: 'empty', label: '空櫃 (Empty)', desc: 'F/E 為 E', color: 'slate' },
+      { key: 'normalFlatRack', label: '一般平板重櫃', desc: '42P/45P 非超規（需落地）', color: 'cyan' }
+    ];
+
+    // 裝船統計項目定義
+    const LOAD_METRIC_DEFS = [
+      // 基本 4 項
+      { key: 'dg', group: 'basic', label: '危險櫃 (DG)', desc: 'IMO Class 有數值', color: 'rose' },
+      { key: 'rf', group: 'basic', label: '冷凍櫃 (RF)', desc: 'Reefer Degree 非空 (含 +0C)', color: 'sky' },
+      { key: 'oog', group: 'basic', label: '超規櫃 (OOG)', desc: '任一方向數值 ≠ 0', color: 'amber' },
+      { key: 'empty', group: 'basic', label: '空櫃 (Empty)', desc: 'F/E 為 E', color: 'slate' },
+      // 額外檢核 4 項
+      { key: 'unplanned', group: 'extra', label: '未配艙', desc: 'Plan</br>Vessel 為空白', color: 'orange' },
+      { key: 'notInYard', group: 'extra', label: '未進站', desc: 'Current Location 非 Y 開頭', color: 'violet' },
+      { key: 'hold', group: 'extra', label: 'Hold 鎖定', desc: 'Hold IND 為 Y', color: 'red' },
+      { key: 'nii', group: 'extra', label: '未儀檢', desc: 'NII Ind 為 Y / R / S', color: 'teal' }
+    ];
+
+    // Tailwind 顏色對應表（避免動態拼接 class 被略過）
+    const COLOR_MAP = {
+      rose:   { bg: 'bg-rose-50',   border: 'border-rose-200',   text: 'text-rose-700',   badge: 'bg-rose-100 text-rose-800',     num: 'text-rose-600' },
+      sky:    { bg: 'bg-sky-50',    border: 'border-sky-200',    text: 'text-sky-700',    badge: 'bg-sky-100 text-sky-800',       num: 'text-sky-600' },
+      amber:  { bg: 'bg-amber-50',  border: 'border-amber-200',  text: 'text-amber-700',  badge: 'bg-amber-100 text-amber-800',   num: 'text-amber-600' },
+      slate:  { bg: 'bg-slate-50',  border: 'border-slate-200',  text: 'text-slate-700',  badge: 'bg-slate-200 text-slate-800',   num: 'text-slate-700' },
+      cyan:   { bg: 'bg-cyan-50',   border: 'border-cyan-200',   text: 'text-cyan-700',   badge: 'bg-cyan-100 text-cyan-800',     num: 'text-cyan-600' },
+      orange: { bg: 'bg-orange-50', border: 'border-orange-200', text: 'text-orange-700', badge: 'bg-orange-100 text-orange-800', num: 'text-orange-600' },
+      violet: { bg: 'bg-violet-50', border: 'border-violet-200', text: 'text-violet-700', badge: 'bg-violet-100 text-violet-800', num: 'text-violet-600' },
+      red:    { bg: 'bg-red-50',    border: 'border-red-200',    text: 'text-red-700',    badge: 'bg-red-100 text-red-800',       num: 'text-red-600' },
+      teal:   { bg: 'bg-teal-50',   border: 'border-teal-200',   text: 'text-teal-700',   badge: 'bg-teal-100 text-teal-800',     num: 'text-teal-600' }
+    };
+
+    // =========================================================================
+    // 工具函式：防呆欄位比對與數值清洗
+    // =========================================================================
+
+    /**
+     * 正規化欄位名稱：移除 HTML 標籤（如 </br>）、空白與特殊符號並轉小寫
+     */
+    function normalizeHeader(h) {
+      return String(h ?? '')
+        .replace(/<[^>]*>/g, '')
+        .replace(/[\s_.\-/]/g, '')
+        .toLowerCase();
+    }
+
+    /**
+     * 判斷數值是否為空白或無效佔位符
+     */
+    function isBlankValue(val) {
+      if (val === null || val === undefined) return true;
+      const s = String(val).trim();
+      if (s === '') return true;
+      const upper = s.toUpperCase();
+      return upper === '---' || upper === 'NULL' || upper === 'NAN' || upper === 'UNDEFINED';
+    }
+
+    /**
+     * 依候選欄位名稱取得該列對應值（支援自動去標籤防呆比對）
+     */
+    function getField(row, candidates) {
+      if (!row || typeof row !== 'object') return '';
+      const keys = Object.keys(row);
+      const normCandidates = candidates.map(normalizeHeader);
+      for (const k of keys) {
+        if (normCandidates.includes(normalizeHeader(k))) {
+          return row[k];
+        }
+      }
+      return '';
+    }
+
+    /**
+     * 安全轉換數值（無效或空白時回傳 0）
+     */
+    function toNum(val) {
+      if (isBlankValue(val)) return 0;
+      const n = Number(String(val).trim());
+      return Number.isFinite(n) ? n : 0;
+    }
+
+    /**
+     * 擷取五方向 OOG 數值並判斷是否為超規櫃（任一方向 ≠ 0）
+     * 僅比對明確的 OOG 欄位名稱，避免誤抓到其他欄位（如 TOP）
+     */
+    function extractOOG(row) {
+      const top = toNum(getField(row, ['OOG Top', 'OOGTop']));
+      const left = toNum(getField(row, ['OOG Left', 'OOGLeft']));
+      const right = toNum(getField(row, ['OOG Right', 'OOGRight']));
+      const front = toNum(getField(row, ['OOG Front', 'OOGFront']));
+      const back = toNum(getField(row, ['OOG Back', 'OOGBack']));
+      const lrSum = left + right;
+      const isOOG = top !== 0 || left !== 0 || right !== 0 || front !== 0 || back !== 0;
+      return { top, left, right, front, back, lrSum, isOOG };
+    }
+
+    /**
+     * 危險櫃 (DG) 判斷：IMO Class 有數值
+     */
+    function isDG(imoVal) {
+      if (isBlankValue(imoVal)) return false;
+      const s = String(imoVal).trim().toUpperCase();
+      return s !== 'N' && s !== 'NO' && s !== '-';
+    }
+
+    /**
+     * 冷凍櫃 (RF) 判斷：Reefer Degree 非空值（包含 +0C 等溫度字串）
+     */
+    function isRF(rfVal) {
+      if (isBlankValue(rfVal)) return false;
+      const s = String(rfVal).trim().toUpperCase();
+      return s !== 'N' && s !== 'NO' && s !== '-';
+    }
+
+    /**
+     * 解析 ISO Type 貨櫃規格與尺寸標籤
+     * 45U/42U：開頂貨櫃 (Open Top)
+     * 45P/42P：平板貨櫃 (Flat Rack / Platform)
+     */
+    function getIsoTypeInfo(isoType) {
+      const upper = String(isoType ?? '').trim().toUpperCase();
+      if (upper.startsWith('45U')) return { size: 45, kind: 'U', label: '45呎開頂' };
+      if (upper.startsWith('42U')) return { size: 42, kind: 'U', label: '42呎開頂' };
+      if (upper.startsWith('45P')) return { size: 45, kind: 'P', label: '45呎平板' };
+      if (upper.startsWith('42P')) return { size: 42, kind: 'P', label: '42呎平板' };
+      if (upper.startsWith('45')) return { size: 45, kind: '', label: '45呎' };
+      if (upper.startsWith('42')) return { size: 42, kind: '', label: '42呎' };
+      return { size: 0, kind: '', label: '' };
+    }
+
+    /**
+     * 卸船 OOG 儲位規劃判斷規則
+     * - I 櫃：不需使用超低板 -> 上板；需使用超低板 -> 落地
+     * - O / X 櫃超寬：先上板後再放置於兩格子中間
+     * - Gross WT > 35000 kg：若原為落地，改套用上板規則（避免超過 RS 最大荷重）
+     */
+    function evaluateDischargeOOG(row, oogInfo) {
+      const cntrNo = String(getField(row, ['Container NO.', 'Container NO', 'ContainerNo', 'CNTR NO']) ?? '').trim() || '(無櫃號)';
+      const qfr = String(getField(row, ['CNTR QFR', 'QFR']) ?? '').trim().toUpperCase() || '-';
+      const isoType = String(getField(row, ['ISO Type', 'ISOType', 'ISO']) ?? '').trim().toUpperCase() || '-';
+      const isoInfo = getIsoTypeInfo(isoType);
+      const grossWt = toNum(getField(row, ['Gross WT', 'GrossWT', 'Weight', 'WT']));
+      const isOverWeight = grossWt > 35000;
+      const qfrLabelMap = { I: 'I (進口)', O: 'O (出口)', X: 'X (轉口)', U: 'U (未知)' };
+      const qfrLabel = qfrLabelMap[qfr] || qfr;
+
+      const { top, left, right, front, back, lrSum } = oogInfo;
+      const tags = [];
+      const labels = [];
+      let styleType = 'general';
+
+      const is45Over = isoInfo.size === 45 && top > 130;
+      const is42Over = isoInfo.size === 42 && top > 150;
+      const isOverHeight = is45Over || is42Over;
+      const isOverWidth = lrSum > 50;
+      const isUnover = top === 0 && (left !== 0 || right !== 0 || front !== 0 || back !== 0);
+
+      // 套用「上板」規則的共用函式（同時符合超低板與上板時，僅顯示「需使用超低板」）
+      const applyBoardRule = () => {
+        if (isOverHeight && isOverWidth) {
+          tags.push('lowbed', 'mid');
+          labels.push('需使用超低板', '放置於兩格子中間');
+          styleType = 'combo';
+        } else if (isOverHeight) {
+          tags.push('lowbed');
+          labels.push('需使用超低板');
+          styleType = 'lowbed';
+        } else if (isOverWidth) {
+          tags.push('sboard', 'mid');
+          labels.push('上板', '放置於兩格子中間');
+          styleType = 'mid';
+        } else {
+          tags.push('sboard');
+          labels.push('上板');
+          styleType = 'sboard';
+        }
+      };
+
+      let plannedAsGround = false;
+
+      if (isUnover) {
+        // 未超高超規櫃：OOG Top = 0 但左/右/前/後任一 ≠ 0
+        tags.push('unover');
+        if (qfr === 'I') {
+          tags.push('sboard');
+          labels.push('未超高超規櫃（上板）');
+          styleType = 'sboard';
+        } else {
+          plannedAsGround = true;
+          if (isOverWeight) {
+            tags.push('overweight');
+            applyBoardRule();
+            labels.unshift('未超高超規櫃');
+          } else {
+            tags.push('ground');
+            labels.push('未超高超規櫃（落地）');
+            styleType = 'unover';
+          }
+        }
+      } else if (qfr === 'I') {
+        if (isOverHeight) {
+          // I 櫃需使用超低板 -> 維持落地；若超重 (>35t) 則改套用上板規則
+          plannedAsGround = true;
+          if (isOverWeight) {
+            tags.push('overweight');
+            applyBoardRule();
+          } else {
+            tags.push('ground');
+            labels.push('落地');
+            styleType = 'ground';
+          }
+        } else if (isOverWidth) {
+          // I 櫃不需超低板 -> 建議上板（超寬亦適用）
+          tags.push('sboard', 'mid');
+          labels.push('上板（超寬）');
+          styleType = 'sboard';
+        } else {
+          // 一般 I 櫃 OOG 不需超低板 -> 上板
+          tags.push('sboard');
+          labels.push('上板');
+          styleType = 'sboard';
+        }
+      } else if (qfr === 'O' || qfr === 'X') {
+        if (isOverHeight || isOverWidth) {
+          applyBoardRule();
+        } else {
+          tags.push('general');
+          labels.push('OOG');
+          styleType = 'general';
+        }
+      } else {
+        tags.push('general');
+        labels.push('OOG');
+        styleType = 'general';
+      }
+
+      if (plannedAsGround && isOverWeight) {
+        labels.push('RS超重>35T改上板');
+      }
+
+      return {
+        cntrNo,
+        qfr,
+        qfrLabel,
+        isoType,
+        isoTypeLabel: isoInfo.label,
+        grossWt,
+        isOverWeight,
+        top,
+        left,
+        right,
+        lrSum,
+        front,
+        back,
+        tags,
+        displayText: labels.join(' / '),
+        styleType
+      };
+    }
+
+    /**
+     * HTML 特殊字元跳脫（防止 XSS 或破版）
+     */
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    /**
+     * 顯示右上角 Toast 通知（取代 alert）
+     */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      if (!container) return;
+      const colorMap = {
+        success: 'bg-emerald-600 text-white border-emerald-700',
+        error: 'bg-rose-600 text-white border-rose-700',
+        warning: 'bg-amber-500 text-white border-amber-600',
+        info: 'bg-slate-800 text-white border-slate-900'
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto rounded-xl px-4 py-3 text-xs sm:text-sm font-medium shadow-lg border transition-all duration-300 ${colorMap[type] || colorMap.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateX(12px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 3500);
+    }
+
+    /**
+     * 匯出 CSV（含 UTF-8 BOM 確保 Excel 開啟中文不亂碼）
+     */
+    function exportToCSV(filename, headers, rows) {
+      const csvCell = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+      const lines = [
+        headers.map(csvCell).join(','),
+        ...rows.map(r => r.map(csvCell).join(','))
+      ];
+      const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`已匯出 ${filename}`, 'success');
+    }
+
+    /**
+     * 解析未進站貨櫃的實際位置分類與顯示標籤
+     */
+    function classifyNotInYardLocation(rawLoc) {
+      if (isBlankValue(rawLoc)) {
+        return {
+          key: '(空白)',
+          label: '空白 / 未填寫位置',
+          category: 'OTHER',
+          badgeClass: 'bg-slate-100 text-slate-700 border-slate-200'
+        };
+      }
+      const loc = String(rawLoc).trim();
+      const upper = loc.toUpperCase();
+
+      // 場外等待交櫃進站 (U)
+      if (upper === 'U') {
+        return {
+          key: 'U',
+          label: '場外等待交櫃進站 (U)',
+          category: 'OFF_YARD',
+          badgeClass: 'bg-amber-100 text-amber-800 border-amber-200'
+        };
+      }
+
+      // 其他船舶上等待卸船進站 (V- 開頭，依船名航次前綴分組，例如 V-BORD0268-649AB)
+      if (upper.startsWith('V-')) {
+        const parts = loc.split('-');
+        const vesselKey = parts.length >= 3 ? `${parts[0]}-${parts[1]}-${parts[2]}` : loc;
+        return {
+          key: vesselKey,
+          label: `其他船舶上，等待卸船進站 (${vesselKey})`,
+          category: 'VESSEL',
+          badgeClass: 'bg-sky-100 text-sky-800 border-sky-200'
+        };
+      }
+
+      return {
+        key: loc,
+        label: `其他位置 (${loc})`,
+        category: 'OTHER',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-200'
+      };
+    }
+
+    /**
+     * 解析單一工作表（依類型執行卸船或裝船規則）
+     */
+    function analyzeSheet(rows, type) {
+      let dg = 0, rf = 0, oog = 0, empty = 0;
+      const oogPlans = [];
+      const normalFlatRacks = [];
+
+      // 裝船分類明細桶
+      const buckets = {
+        dg: [], rf: [], oog: [], empty: [],
+        normalFlatRack: [],
+        unplanned: [], notInYard: [], hold: [], nii: []
+      };
+
+      // 裝船細部統計：未配艙 QFR 與未進站實際位置
+      const unplannedQfrCounts = { I: 0, O: 0, X: 0, U: 0, OTHER: 0 };
+      const notInYardLocMap = new Map();
+
+      for (const row of rows) {
+        const cntrNo = String(getField(row, ['Container NO.', 'Container NO', 'ContainerNo', 'CNTR NO']) ?? '').trim() || '(無櫃號)';
+        const imoVal = getField(row, ['IMO Class', 'IMOClass', 'IMO']);
+        const rfVal = getField(row, ['Reefer Degree', 'ReeferDegree', 'RF Temp', 'Temp']);
+        const feVal = String(getField(row, ['F/E', 'FE']) ?? '').trim().toUpperCase();
+        const oogInfo = extractOOG(row);
+
+        const rowIsDG = isDG(imoVal);
+        const rowIsRF = isRF(rfVal);
+        const rowIsEmpty = feVal === 'E';
+
+        if (rowIsDG) dg++;
+        if (rowIsRF) rf++;
+        if (oogInfo.isOOG) oog++;
+        if (rowIsEmpty) empty++;
+
+        if (type === 'discharge') {
+          const isoType = String(getField(row, ['ISO Type', 'ISOType', 'ISO']) ?? '').trim().toUpperCase() || '-';
+          const qfrRaw = String(getField(row, ['CNTR QFR', 'QFR']) ?? '').trim().toUpperCase() || '-';
+          const grossWt = toNum(getField(row, ['Gross WT', 'GrossWT', 'Weight', 'WT']));
+          const currLoc = String(getField(row, ['Current Location', 'CurrentLocation']) ?? '').trim();
+          const disItem = {
+            cntrNo,
+            qfr: qfrRaw,
+            isoType,
+            fe: feVal || '-',
+            grossWt,
+            imo: isBlankValue(imoVal) ? '-' : String(imoVal).trim(),
+            rfTemp: isBlankValue(rfVal) ? '-' : String(rfVal).trim(),
+            oogSummary: oogInfo.isOOG ? `T:${oogInfo.top} L:${oogInfo.left} R:${oogInfo.right} F:${oogInfo.front} B:${oogInfo.back}` : '-',
+            currLoc: isBlankValue(currLoc) ? '-' : currLoc,
+            suggestion: ''
+          };
+
+          if (rowIsDG) buckets.dg.push(disItem);
+          if (rowIsRF) buckets.rf.push(disItem);
+          if (rowIsEmpty) buckets.empty.push(disItem);
+
+          if (oogInfo.isOOG) {
+            const plan = evaluateDischargeOOG(row, oogInfo);
+            oogPlans.push(plan);
+            disItem.suggestion = plan.displayText;
+            buckets.oog.push(disItem);
+          } else {
+            // 一般平板重櫃：ISO Type 為 42P / 45P 開頭，但不為超規櫃（預設需落地；若超重 > 35T 則改上板）
+            const isoUpper = isoType;
+            if (isoUpper.startsWith('42P') || isoUpper.startsWith('45P')) {
+              const isoInfo = getIsoTypeInfo(isoUpper);
+              const qfr = qfrRaw;
+              const qfrLabelMap = { I: 'I (進口)', O: 'O (出口)', X: 'X (轉口)', U: 'U (未知)' };
+              const isOverWeight = grossWt > 35000;
+              const suggestion = isOverWeight ? '上板 / RS超重>35T改上板' : '落地（一般平板重櫃）';
+              normalFlatRacks.push({
+                cntrNo,
+                qfr,
+                qfrLabel: qfrLabelMap[qfr] || qfr,
+                isoType: isoUpper,
+                isoTypeLabel: isoInfo.label,
+                grossWt,
+                isOverWeight,
+                fe: feVal || '-',
+                suggestion
+              });
+              disItem.suggestion = suggestion;
+              buckets.normalFlatRack.push(disItem);
+            }
+          }
+        } else {
+          // 裝船額外 4 項欄位
+          const planVessel = getField(row, ['Plan Vessel', 'PlanVessel', 'Plan</br>Vessel']);
+          const currLoc = String(getField(row, ['Current Location', 'CurrentLocation']) ?? '').trim();
+          const holdInd = String(getField(row, ['Hold IND', 'HoldIND', 'Hold']) ?? '').trim().toUpperCase();
+          const niiInd = String(getField(row, ['NII Ind', 'NIIInd', 'NII']) ?? '').trim().toUpperCase();
+          const isoType = String(getField(row, ['ISO Type', 'ISOType', 'ISO']) ?? '').trim() || '-';
+          const qfrRaw = String(getField(row, ['CNTR QFR', 'QFR']) ?? '').trim().toUpperCase();
+          const locInfo = !currLoc.toUpperCase().startsWith('Y') ? classifyNotInYardLocation(currLoc) : null;
+
+          const item = {
+            cntrNo,
+            qfr: qfrRaw || '-',
+            isoType,
+            imo: isBlankValue(imoVal) ? '-' : String(imoVal).trim(),
+            rfTemp: isBlankValue(rfVal) ? '-' : String(rfVal).trim(),
+            oogSummary: oogInfo.isOOG ? `T:${oogInfo.top} L:${oogInfo.left} R:${oogInfo.right} F:${oogInfo.front} B:${oogInfo.back}` : '-',
+            fe: feVal || '-',
+            planVessel: isBlankValue(planVessel) ? '(空白)' : String(planVessel).trim(),
+            currLoc: isBlankValue(currLoc) ? '(空白)' : currLoc,
+            locNote: locInfo ? locInfo.label : '場內儲位 (Y開頭)',
+            holdInd: isBlankValue(holdInd) ? '-' : holdInd,
+            niiInd: isBlankValue(niiInd) ? '-' : niiInd
+          };
+
+          if (rowIsDG) buckets.dg.push(item);
+          if (rowIsRF) buckets.rf.push(item);
+          if (oogInfo.isOOG) buckets.oog.push(item);
+          if (rowIsEmpty) buckets.empty.push(item);
+
+          // 1. 未配艙：Plan</br>Vessel 為空白，同時統計 CNTR QFR (I/O/X/U)
+          if (isBlankValue(planVessel)) {
+            buckets.unplanned.push(item);
+            if (['I', 'O', 'X', 'U'].includes(qfrRaw)) {
+              unplannedQfrCounts[qfrRaw]++;
+            } else {
+              unplannedQfrCounts.OTHER++;
+            }
+          }
+
+          // 2. 未進站：Current Location 不是 Y 開頭的值（空白也算未進站），並依實際位置統計
+          if (!currLoc.toUpperCase().startsWith('Y')) {
+            buckets.notInYard.push(item);
+            const prev = notInYardLocMap.get(locInfo.key) || {
+              key: locInfo.key,
+              label: locInfo.label,
+              category: locInfo.category,
+              badgeClass: locInfo.badgeClass,
+              count: 0
+            };
+            prev.count++;
+            notInYardLocMap.set(locInfo.key, prev);
+          }
+
+          // 3. Hold：Hold IND 為 Y
+          if (holdInd === 'Y') buckets.hold.push(item);
+          // 4. 未儀檢：NII Ind 為 Y、R、S 任一種
+          if (['Y', 'R', 'S'].includes(niiInd)) buckets.nii.push(item);
+        }
+      }
+
+      const notInYardLocStats = Array.from(notInYardLocMap.values()).sort((a, b) => {
+        const order = { OFF_YARD: 1, VESSEL: 2, OTHER: 3 };
+        if (order[a.category] !== order[b.category]) return order[a.category] - order[b.category];
+        return b.count - a.count;
+      });
+
+      return {
+        total: rows.length,
+        stats: { dg, rf, oog, empty, normalFlatRack: normalFlatRacks.length },
+        oogPlans,
+        normalFlatRacks,
+        buckets,
+        unplannedQfrCounts,
+        notInYardLocStats
+      };
+    }
+
+    // =========================================================================
+    // 檔案讀取 (SheetJS)
+    // =========================================================================
+
+    function handleFile(file) {
+      if (!file) return;
+      const ext = file.name.split('.').pop().toLowerCase();
+      if (!['xlsx', 'xls', 'csv'].includes(ext)) {
+        showToast('不支援的檔案格式，請上傳 .xlsx、.xls 或 .csv 檔案', 'error');
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+
+          if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+            showToast('檔案內沒有找到任何工作表', 'error');
+            return;
+          }
+
+          const s1Name = workbook.SheetNames[0];
+          const s1Rows = XLSX.utils.sheet_to_json(workbook.Sheets[s1Name], { defval: '' });
+
+          const s2Name = workbook.SheetNames[1] || null;
+          const s2Rows = s2Name ? XLSX.utils.sheet_to_json(workbook.Sheets[s2Name], { defval: '' }) : [];
+
+          if (!s2Name) {
+            showToast('提醒：此檔案僅有 1 個分頁，已將其解析為「卸船資料」，裝船資料顯示為 0 筆。', 'warning');
+          }
+
+          applyParsedData(file.name, false, s1Name, s1Rows, s2Name || '(無第二分頁)', s2Rows);
+          showToast(`成功解析 ${file.name}（卸船 ${s1Rows.length} 櫃、裝船 ${s2Rows.length} 櫃）`, 'success');
+        } catch (err) {
+          console.error(err);
+          showToast('解析檔案時發生錯誤，請確認檔案未損毀且格式正確。', 'error');
+        }
+      };
+      reader.onerror = function () {
+        showToast('讀取檔案失敗，請重試。', 'error');
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function applyParsedData(fileName, isDemo, s1Name, s1Rows, s2Name, s2Rows) {
+      const disResult = analyzeSheet(s1Rows, 'discharge');
+      const loadResult = analyzeSheet(s2Rows, 'load');
+
+      state.fileName = fileName;
+      state.isDemo = isDemo;
+      state.discharge = { sheetName: s1Name, rows: s1Rows, ...disResult };
+      state.load = { sheetName: s2Name, rows: s2Rows, ...loadResult };
+      state.activeOogFilter = 'ALL';
+
+      // 自動挑選一個有資料的卸船統計項目，若皆為 0 則預設危險櫃
+      const disPriorityKeys = ['dg', 'rf', 'oog', 'normalFlatRack', 'empty'];
+      const foundDisKey = disPriorityKeys.find(k => (disResult.buckets[k] || []).length > 0);
+      state.activeDischargeKey = foundDisKey || 'dg';
+      state.dischargeSearchQuery = '';
+      const disSearchEl = document.getElementById('dischargeSearchInput');
+      if (disSearchEl) disSearchEl.value = '';
+
+      // 自動挑選一個有資料的裝船檢核項目，若皆為 0 則預設未配艙
+      const priorityKeys = ['hold', 'unplanned', 'notInYard', 'nii', 'oog', 'dg', 'rf', 'empty'];
+      const foundKey = priorityKeys.find(k => (loadResult.buckets[k] || []).length > 0);
+      state.activeLoadKey = foundKey || 'unplanned';
+      state.loadSearchQuery = '';
+      document.getElementById('loadSearchInput').value = '';
+
+      renderAll();
+    }
+
+    // =========================================================================
+    // 內建範例資料（涵蓋所有卸船 OOG 規則與裝船檢核規則）
+    // =========================================================================
+
+    function loadDemoData() {
+      const demoDischarge = [
+        // 45呎開頂超高 > 130 (O) -> 超低板
+        { 'Container NO.': 'EMCU4500111', 'CNTR QFR': 'O', 'ISO Type': '45U1', 'F/E': 'F', 'Gross WT': 24000, 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 145, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        // 42呎開頂超高 > 150 (X) + 超寬 (30+35=65>50) -> 超低板 + 放置於兩格子中間
+        { 'Container NO.': 'EMCU4200222', 'CNTR QFR': 'X', 'ISO Type': '42U1', 'F/E': 'F', 'Gross WT': 28500, 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 160, 'OOG Left': 30, 'OOG Right': 35, 'OOG Front': 0, 'OOG Back': 0 },
+        // 42呎開頂超高 > 150 (I 進口) 且未超重 -> 落地
+        { 'Container NO.': 'EMCU4200333', 'CNTR QFR': 'I', 'ISO Type': '42U1', 'F/E': 'F', 'Gross WT': 29000, 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 180, 'OOG Left': 20, 'OOG Right': 20, 'OOG Front': 0, 'OOG Back': 0 },
+        // 42呎開頂超高 > 150 (I 進口) 但超重 (>35,000kg) -> 改套用上板規則 (需使用超低板)
+        { 'Container NO.': 'EMCU4200399', 'CNTR QFR': 'I', 'ISO Type': '42U1', 'F/E': 'F', 'Gross WT': 38200, 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 175, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        // 42呎平板單純超寬 (35+25=60>50, O) -> 放置於兩格子中間
+        { 'Container NO.': 'EMCU4000444', 'CNTR QFR': 'O', 'ISO Type': '42P1', 'F/E': 'F', 'Gross WT': 26000, 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 40, 'OOG Left': 35, 'OOG Right': 25, 'OOG Front': 0, 'OOG Back': 0 },
+        // 45呎平板未超高超規櫃 (Top=0, 左/右/前/後有值, O) -> 落地
+        { 'Container NO.': 'EMCU4500555', 'CNTR QFR': 'O', 'ISO Type': '45P1', 'F/E': 'F', 'Gross WT': 21000, 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 45, 'OOG Right': 30, 'OOG Front': 15, 'OOG Back': 0 },
+        // 45呎開頂一般 I 櫃 (不需超低板) -> 上S板
+        { 'Container NO.': 'EMCU4500666', 'CNTR QFR': 'I', 'ISO Type': '45U1', 'F/E': 'F', 'Gross WT': 19500, 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 80, 'OOG Left': 10, 'OOG Right': 15, 'OOG Front': 0, 'OOG Back': 0 },
+        // 一般平板重櫃 (42P/45P 但五方向 OOG 皆為 0) -> 需落地
+        { 'Container NO.': 'EMCU4200777', 'CNTR QFR': 'I', 'ISO Type': '42P1', 'F/E': 'F', 'Gross WT': 22400, 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        // 一般平板重櫃但超重 (>35,000kg) -> 改套用 RS 超重規則 (上板)
+        { 'Container NO.': 'EMCU4500888', 'CNTR QFR': 'I', 'ISO Type': '45P1', 'F/E': 'F', 'Gross WT': 36800, 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        // 危險櫃 + 一般
+        { 'Container NO.': 'EMCU9001001', 'CNTR QFR': 'I', 'ISO Type': '45G1', 'F/E': 'F', 'IMO Class': '3', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        { 'Container NO.': 'EMCU9001002', 'CNTR QFR': 'I', 'ISO Type': '22G1', 'F/E': 'F', 'IMO Class': '8', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        // 冷凍櫃（含 +0C）
+        { 'Container NO.': 'EMCU9002001', 'CNTR QFR': 'I', 'ISO Type': '45R1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '-18C', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        { 'Container NO.': 'EMCU9002002', 'CNTR QFR': 'I', 'ISO Type': '45R1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '+0C', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        // 空櫃
+        { 'Container NO.': 'EMCU9003001', 'CNTR QFR': 'I', 'ISO Type': '45G1', 'F/E': 'E', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        { 'Container NO.': 'EMCU9003002', 'CNTR QFR': 'I', 'ISO Type': '22G1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 }
+      ];
+
+      const demoLoad = [
+        // 危險 + 未配艙 (I)
+        { 'Container NO.': 'EGHU1000011', 'CNTR QFR': 'I', 'ISO Type': '45G1', 'F/E': 'F', 'IMO Class': '9', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '', 'Current Location': 'Y-12-A-1', 'Hold IND': 'N', 'NII Ind': '' },
+        // 未配艙 (O) + 未進站 (U 場外等待交櫃進站)
+        { 'Container NO.': 'EGHU1000022', 'CNTR QFR': 'O', 'ISO Type': '42G1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '', 'Current Location': 'U', 'Hold IND': 'N', 'NII Ind': '' },
+        // 未配艙 (X) + 未進站 (V- 船上)
+        { 'Container NO.': 'EGHU1000023', 'CNTR QFR': 'X', 'ISO Type': '45G1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '', 'Current Location': 'V-BORD0268-649AB-14-02-02', 'Hold IND': 'N', 'NII Ind': '' },
+        // 未配艙 (U) + 未進站 (V- 同船第二櫃)
+        { 'Container NO.': 'EGHU1000024', 'CNTR QFR': 'U', 'ISO Type': '22G1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '', 'Current Location': 'V-BORD0268-649AB-18-04-01', 'Hold IND': 'N', 'NII Ind': '' },
+        // Hold 鎖定 + 未進站 (V- 另一艘船)
+        { 'Container NO.': 'EGHU1000033', 'CNTR QFR': 'X', 'ISO Type': '45G1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '0140204', 'Current Location': 'V-EVER0123-772CD-06-01-03', 'Hold IND': 'Y', 'NII Ind': '' },
+        // 未儀檢 (Y / R / S)
+        { 'Container NO.': 'EGHU1000044', 'CNTR QFR': 'O', 'ISO Type': '22G1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '0160602', 'Current Location': 'Y-08-C-2', 'Hold IND': 'N', 'NII Ind': 'Y' },
+        { 'Container NO.': 'EGHU1000055', 'CNTR QFR': 'O', 'ISO Type': '45G1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '0180402', 'Current Location': 'Y-09-D-1', 'Hold IND': 'N', 'NII Ind': 'R' },
+        // 冷凍櫃 (+0C) + 未儀檢 (S)
+        { 'Container NO.': 'EGHU1000066', 'CNTR QFR': 'O', 'ISO Type': '45R1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '+0C', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '0200202', 'Current Location': 'Y-RF-1-1', 'Hold IND': 'N', 'NII Ind': 'S' },
+        // 裝船 OOG
+        { 'Container NO.': 'EMCU4023505', 'CNTR QFR': 'O', 'ISO Type': '42U1', 'F/E': 'F', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 25, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '0220482', 'Current Location': 'Y-OOG-01', 'Hold IND': 'N', 'NII Ind': '' },
+        // 空櫃
+        { 'Container NO.': 'EGHU1000088', 'CNTR QFR': 'O', 'ISO Type': '22G1', 'F/E': 'E', 'IMO Class': '', 'Reefer Degree': '', 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0, 'Plan</br>Vessel': '0240202', 'Current Location': 'Y-MT-3-2', 'Hold IND': 'N', 'NII Ind': '' }
+      ];
+
+      applyParsedData('範例清單_DEMO.xlsx', true, '卸船範例', demoDischarge, '裝船範例', demoLoad);
+      showToast('已載入內建範例資料，涵蓋所有 OOG 規劃與裝船檢核情境！', 'success');
+    }
+
+    // =========================================================================
+    // 畫面渲染
+    // =========================================================================
+
+    function renderAll() {
+      document.getElementById('resultsContainer').classList.remove('hidden');
+      document.getElementById('fileInfoBar').classList.remove('hidden');
+      document.getElementById('btnReset').classList.remove('hidden');
+
+      document.getElementById('infoFileName').textContent = state.fileName;
+      document.getElementById('infoDemoBadge').classList.toggle('hidden', !state.isDemo);
+      document.getElementById('infoSheetMeta').textContent =
+        `第 1 分頁（卸船）：${state.discharge.sheetName}（${state.discharge.total} 櫃）｜ 第 2 分頁（裝船）：${state.load.sheetName}（${state.load.total} 櫃）`;
+      document.getElementById('infoParsedTime').textContent = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+
+      renderDischargeSection();
+      renderLoadSection();
+    }
+
+    function renderDischargeSection() {
+      const { sheetName, total, oogPlans, normalFlatRacks, buckets } = state.discharge;
+      document.getElementById('dischargeSheetName').textContent = sheetName;
+      document.getElementById('dischargeTotalCount').textContent = total.toLocaleString();
+
+      document.getElementById('dischargeStatsGrid').innerHTML = DISCHARGE_METRIC_DEFS.map(def => {
+        const cm = COLOR_MAP[def.color];
+        const count = (buckets && buckets[def.key] ? buckets[def.key] : []).length;
+        const isActive = state.activeDischargeKey === def.key;
+        const ringClass = isActive ? 'stat-card-active ring-2 ring-emerald-500' : '';
+        return `
+          <button type="button" data-discharge-key="${def.key}" class="stat-card text-left w-full rounded-2xl bg-white border ${cm.border} ${ringClass} p-4 sm:p-5 shadow-sm cursor-pointer">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <span class="text-xs sm:text-sm font-bold text-slate-700">${def.label}</span>
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${count > 0 ? cm.badge : 'bg-slate-100 text-slate-400'}">卸船</span>
+            </div>
+            <div class="text-3xl sm:text-4xl font-extrabold font-mono ${count > 0 ? cm.num : 'text-slate-300'} leading-none">${count}</div>
+            <p class="text-[11px] text-slate-500 mt-2">${def.desc}</p>
+          </button>
+        `;
+      }).join('');
+
+      document.querySelectorAll('button[data-discharge-key]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeDischargeKey = btn.getAttribute('data-discharge-key');
+          renderDischargeSection();
+        });
+      });
+
+      renderDischargeDetailTable();
+      renderDischargeOOGModule(oogPlans);
+      renderNormalFlatRackModule(normalFlatRacks || []);
+    }
+
+    function renderDischargeDetailTable() {
+      const def = DISCHARGE_METRIC_DEFS.find(d => d.key === state.activeDischargeKey) || DISCHARGE_METRIC_DEFS[0];
+      const rawItems = (state.discharge.buckets && state.discharge.buckets[def.key]) || [];
+      const q = state.dischargeSearchQuery.trim().toUpperCase();
+      const items = q ? rawItems.filter(i => i.cntrNo.toUpperCase().includes(q)) : rawItems;
+
+      document.getElementById('dischargeDetailBadge').textContent = `${def.label}：${rawItems.length} 櫃`;
+      document.getElementById('dischargeDetailDesc').textContent = `判定規則：${def.desc}`;
+      document.getElementById('btnExportDischargeDetail').disabled = items.length === 0;
+
+      const container = document.getElementById('dischargeDetailTableContainer');
+      if (!container) return;
+
+      if (items.length === 0) {
+        container.innerHTML = `
+          <div class="p-8 text-center text-sm text-slate-500">
+            ${rawItems.length === 0 ? `目前「<b>${def.label}</b>」無符合條件的貨櫃（0 櫃）。` : `找不到符合「<b>${escapeHtml(q)}</b>」的櫃號。`}
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = `
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead class="sticky top-0 bg-slate-100 text-slate-600 border-b border-slate-200 z-10">
+            <tr class="whitespace-nowrap">
+              <th class="py-2.5 px-4 font-semibold">#</th>
+              <th class="py-2.5 px-4 font-semibold">櫃號 (Container NO.)</th>
+              <th class="py-2.5 px-3 font-semibold text-center">動態 (QFR)</th>
+              <th class="py-2.5 px-3 font-semibold">ISO</th>
+              <th class="py-2.5 px-3 font-semibold text-center">F/E</th>
+              <th class="py-2.5 px-3 font-semibold text-right">重量 (kg)</th>
+              <th class="py-2.5 px-3 font-semibold">Current Location</th>
+              <th class="py-2.5 px-3 font-semibold">IMO / RF / OOG</th>
+              <th class="py-2.5 px-4 font-semibold">儲位規劃建議</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            ${items.map((it, idx) => `
+              <tr class="hover:bg-slate-50">
+                <td class="py-2.5 px-4 text-slate-400 font-mono text-xs">${idx + 1}</td>
+                <td class="py-2.5 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">${escapeHtml(it.cntrNo)}</td>
+                <td class="py-2.5 px-3 text-center font-mono font-semibold text-slate-700">${escapeHtml(it.qfr)}</td>
+                <td class="py-2.5 px-3 font-mono text-slate-600">${escapeHtml(it.isoType)}</td>
+                <td class="py-2.5 px-3 text-center font-mono text-slate-600">${escapeHtml(it.fe)}</td>
+                <td class="py-2.5 px-3 text-right font-mono ${it.grossWt > 35000 ? 'text-rose-600 font-bold' : 'text-slate-700'}">${it.grossWt > 0 ? it.grossWt.toLocaleString() : '-'}</td>
+                <td class="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">${escapeHtml(it.currLoc)}</td>
+                <td class="py-2.5 px-3 text-xs text-slate-600 whitespace-nowrap">
+                  ${it.imo !== '-' ? `<span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-semibold">IMO ${escapeHtml(it.imo)}</span>` : ''}
+                  ${it.rfTemp !== '-' ? `<span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 font-semibold">${escapeHtml(it.rfTemp)}</span>` : ''}
+                  ${it.oogSummary !== '-' ? `<span class="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-semibold">${escapeHtml(it.oogSummary)}</span>` : ''}
+                  ${it.imo === '-' && it.rfTemp === '-' && it.oogSummary === '-' ? '<span class="text-slate-300">-</span>' : ''}
+                </td>
+                <td class="py-2.5 px-4 whitespace-nowrap text-xs">
+                  ${it.suggestion ? `<span class="inline-flex items-center px-2 py-0.5 rounded-lg font-bold bg-amber-100 text-amber-900 border border-amber-300">${escapeHtml(it.suggestion)}</span>` : '<span class="text-slate-300">-</span>'}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function renderDischargeOOGModule(plans) {
+      const exportBtn = document.getElementById('btnExportDischargeOOG');
+      if (exportBtn) exportBtn.disabled = plans.length === 0;
+
+      const filterDefs = [
+        { key: 'ALL', label: '全部 OOG' },
+        { key: 'lowbed', label: '需使用超低板' },
+        { key: 'sboard', label: '上板' },
+        { key: 'mid', label: '放置於兩格子中間' },
+        { key: 'ground', label: '落地' },
+        { key: 'unover', label: '未超高超規櫃' },
+        { key: 'overweight', label: '超重>35T改上板' },
+        { key: 'general', label: 'OOG' }
+      ];
+
+      const badgeBar = document.getElementById('oogBadgeBar');
+      if (badgeBar) {
+        badgeBar.innerHTML = filterDefs.map(def => {
+          const count = def.key === 'ALL'
+            ? plans.length
+            : plans.filter(p => p.tags.includes(def.key)).length;
+          const isActive = state.activeOogFilter === def.key;
+          return `
+            <button
+              type="button"
+              data-oog-filter="${def.key}"
+              class="px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${isActive ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}"
+            >
+              ${def.label} <span class="ml-1 font-mono">${count}</span>
+            </button>
+          `;
+        }).join('');
+
+        badgeBar.querySelectorAll('button[data-oog-filter]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.activeOogFilter = btn.getAttribute('data-oog-filter');
+            renderDischargeOOGModule(state.discharge.oogPlans);
+          });
+        });
+      }
+
+      const container = document.getElementById('oogTableContainer');
+      if (!container) return;
+
+      const filtered = state.activeOogFilter === 'ALL'
+        ? plans
+        : plans.filter(p => p.tags.includes(state.activeOogFilter));
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="p-6 text-center text-xs sm:text-sm text-slate-500">目前篩選條件下無卸船超規櫃（OOG，0 櫃）。</div>`;
+        return;
+      }
+
+      container.innerHTML = `
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead>
+            <tr class="bg-slate-100 text-slate-600 border-b border-slate-200 whitespace-nowrap">
+              <th class="py-2.5 px-4 font-semibold">#</th>
+              <th class="py-2.5 px-4 font-semibold">櫃號 (Container NO.)</th>
+              <th class="py-2.5 px-3 font-semibold text-center">動態 (QFR)</th>
+              <th class="py-2.5 px-3 font-semibold text-center">規格 (ISO)</th>
+              <th class="py-2.5 px-3 font-semibold text-right">重量 (kg)</th>
+              <th class="py-2.5 px-3 font-semibold text-center">Top</th>
+              <th class="py-2.5 px-3 font-semibold text-center">Left / Right (合計)</th>
+              <th class="py-2.5 px-3 font-semibold text-center">Front / Back</th>
+              <th class="py-2.5 px-4 font-semibold">儲位規劃建議</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            ${filtered.map((p, idx) => `
+              <tr class="hover:bg-slate-50 transition">
+                <td class="py-2.5 px-4 text-slate-400 font-mono text-xs">${idx + 1}</td>
+                <td class="py-2.5 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">${escapeHtml(p.cntrNo)}</td>
+                <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                  <span class="px-2 py-0.5 rounded-md text-xs font-semibold ${p.qfr === 'I' ? 'bg-emerald-50 text-emerald-700' : p.qfr === 'O' ? 'bg-blue-50 text-blue-700' : p.qfr === 'X' ? 'bg-violet-50 text-violet-700' : 'bg-slate-100 text-slate-600'}">${escapeHtml(p.qfrLabel)}</span>
+                </td>
+                <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                  <div class="font-mono font-semibold text-slate-700">${escapeHtml(p.isoType)}</div>
+                  <div class="text-[10px] font-medium text-amber-700">${escapeHtml(p.isoTypeLabel)}</div>
+                </td>
+                <td class="py-2.5 px-3 text-right font-mono ${p.isOverWeight ? 'text-rose-600 font-bold' : 'text-slate-700'}">
+                  ${p.grossWt > 0 ? p.grossWt.toLocaleString() : '-'}
+                  ${p.isOverWeight ? '<div class="text-[10px] text-rose-600 font-bold">&gt;35T</div>' : ''}
+                </td>
+                <td class="py-2.5 px-3 text-center font-mono ${p.top > 0 ? 'font-bold text-amber-700' : 'text-slate-400'}">${p.top}</td>
+                <td class="py-2.5 px-3 text-center font-mono ${p.lrSum > 50 ? 'font-bold text-rose-600' : 'text-slate-600'}">${p.left} / ${p.right} <span class="text-xs text-slate-400">(${p.lrSum})</span></td>
+                <td class="py-2.5 px-3 text-center font-mono text-slate-600">${p.front} / ${p.back}</td>
+                <td class="py-2.5 px-4 whitespace-nowrap">
+                  <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">${escapeHtml(p.displayText)}</span>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function renderNormalFlatRackModule(list) {
+      const exportBtn = document.getElementById('btnExportNormalFlatRack');
+      if (exportBtn) exportBtn.disabled = list.length === 0;
+
+      const container = document.getElementById('normalFlatRackContainer');
+      if (!container) return;
+
+      if (list.length === 0) {
+        container.innerHTML = `<div class="p-6 text-center text-xs sm:text-sm text-slate-500">本航次卸船無一般平板重櫃（42P / 45P 非超規櫃，0 櫃）。</div>`;
+        return;
+      }
+
+      container.innerHTML = `
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead>
+            <tr class="bg-slate-100 text-slate-600 border-b border-slate-200 whitespace-nowrap">
+              <th class="py-2.5 px-4 font-semibold">#</th>
+              <th class="py-2.5 px-4 font-semibold">櫃號 (Container NO.)</th>
+              <th class="py-2.5 px-3 font-semibold text-center">動態 (QFR)</th>
+              <th class="py-2.5 px-3 font-semibold text-center">規格 (ISO)</th>
+              <th class="py-2.5 px-3 font-semibold text-center">F/E</th>
+              <th class="py-2.5 px-3 font-semibold text-right">重量 (kg)</th>
+              <th class="py-2.5 px-4 font-semibold">儲位規劃建議</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            ${list.map((p, idx) => `
+              <tr class="hover:bg-slate-50 transition">
+                <td class="py-2.5 px-4 text-slate-400 font-mono text-xs">${idx + 1}</td>
+                <td class="py-2.5 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">${escapeHtml(p.cntrNo)}</td>
+                <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                  <span class="px-2 py-0.5 rounded-md text-xs font-semibold ${p.qfr === 'I' ? 'bg-emerald-50 text-emerald-700' : p.qfr === 'O' ? 'bg-blue-50 text-blue-700' : p.qfr === 'X' ? 'bg-violet-50 text-violet-700' : 'bg-slate-100 text-slate-600'}">${escapeHtml(p.qfrLabel)}</span>
+                </td>
+                <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                  <div class="font-mono font-semibold text-slate-700">${escapeHtml(p.isoType)}</div>
+                  <div class="text-[10px] font-medium text-cyan-700">${escapeHtml(p.isoTypeLabel)}</div>
+                </td>
+                <td class="py-2.5 px-3 text-center font-mono text-slate-600">${escapeHtml(p.fe)}</td>
+                <td class="py-2.5 px-3 text-right font-mono ${p.isOverWeight ? 'text-rose-600 font-bold' : 'text-slate-700'}">
+                  ${p.grossWt > 0 ? p.grossWt.toLocaleString() : '-'}
+                  ${p.isOverWeight ? '<div class="text-[10px] text-rose-600 font-bold">&gt;35T</div>' : ''}
+                </td>
+                <td class="py-2.5 px-4 whitespace-nowrap">
+                  <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-bold border ${p.isOverWeight ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-emerald-100 text-emerald-800 border-emerald-300'}">${escapeHtml(p.suggestion)}</span>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function renderLoadSection() {
+      const { sheetName, total, buckets } = state.load;
+      document.getElementById('loadSheetName').textContent = sheetName;
+      document.getElementById('loadTotalCount').textContent = total.toLocaleString();
+
+      const buildCardHtml = (def) => {
+        const cm = COLOR_MAP[def.color];
+        const count = (buckets[def.key] || []).length;
+        const isActive = state.activeLoadKey === def.key;
+        const ringClass = isActive ? 'stat-card-active ring-2 ring-sky-500' : '';
+        return `
+          <button type="button" data-load-key="${def.key}" class="stat-card text-left w-full rounded-2xl bg-white border ${cm.border} ${ringClass} p-4 sm:p-5 shadow-sm cursor-pointer">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <span class="text-xs sm:text-sm font-bold text-slate-700">${def.label}</span>
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${count > 0 ? cm.badge : 'bg-slate-100 text-slate-400'}">${def.group === 'extra' ? '檢核' : '裝船'}</span>
+            </div>
+            <div class="text-3xl sm:text-4xl font-extrabold font-mono ${count > 0 ? cm.num : 'text-slate-300'} leading-none">${count}</div>
+            <p class="text-[11px] text-slate-500 mt-2">${def.desc}</p>
+          </button>
+        `;
+      };
+
+      const basicGrid = document.getElementById('loadBasicStatsGrid');
+      const extraGrid = document.getElementById('loadExtraStatsGrid');
+      basicGrid.innerHTML = LOAD_METRIC_DEFS.filter(d => d.group === 'basic').map(buildCardHtml).join('');
+      extraGrid.innerHTML = LOAD_METRIC_DEFS.filter(d => d.group === 'extra').map(buildCardHtml).join('');
+
+      document.querySelectorAll('button[data-load-key]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeLoadKey = btn.getAttribute('data-load-key');
+          renderLoadSection();
+        });
+      });
+
+      renderLoadSubStats();
+      renderLoadDetailTable();
+    }
+
+    function renderLoadSubStats() {
+      // 1. 未配艙 CNTR QFR 分佈
+      const qfrCounts = state.load.unplannedQfrCounts || { I: 0, O: 0, X: 0, U: 0, OTHER: 0 };
+      const unplannedTotal = (state.load.buckets.unplanned || []).length;
+      document.getElementById('unplannedTotalBadge').textContent = `${unplannedTotal} 櫃`;
+
+      const qfrDefs = [
+        { key: 'I', label: 'I (進口櫃)', cls: 'bg-emerald-50 border-emerald-200 text-emerald-700' },
+        { key: 'O', label: 'O (出口櫃)', cls: 'bg-blue-50 border-blue-200 text-blue-700' },
+        { key: 'X', label: 'X (轉口櫃)', cls: 'bg-violet-50 border-violet-200 text-violet-700' },
+        { key: 'U', label: 'U (其他/未知)', cls: 'bg-amber-50 border-amber-200 text-amber-700' }
+      ];
+
+      let qfrHtml = qfrDefs.map(d => `
+        <div class="rounded-xl border p-3 text-center ${d.cls}">
+          <div class="text-xs font-bold mb-1">${d.label}</div>
+          <div class="text-2xl font-extrabold font-mono leading-none">${qfrCounts[d.key] || 0}</div>
+        </div>
+      `).join('');
+
+      if (qfrCounts.OTHER > 0) {
+        qfrHtml += `
+          <div class="col-span-2 sm:col-span-4 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 flex items-center justify-between">
+            <span>其他未定義 CNTR QFR 值</span>
+            <span class="font-mono font-bold text-slate-800">${qfrCounts.OTHER} 櫃</span>
+          </div>
+        `;
+      }
+      document.getElementById('unplannedQfrGrid').innerHTML = qfrHtml;
+
+      // 2. 未進站實際位置統計
+      const locStats = state.load.notInYardLocStats || [];
+      const notInYardTotal = (state.load.buckets.notInYard || []).length;
+      document.getElementById('notInYardTotalBadge').textContent = `${notInYardTotal} 櫃`;
+
+      const locContainer = document.getElementById('notInYardLocStats');
+      if (locStats.length === 0) {
+        locContainer.innerHTML = `<div class="text-xs text-slate-400 text-center py-4">目前所有裝船貨櫃皆已進站（0 櫃未進站）</div>`;
+      } else {
+        const vesselTotal = locStats.filter(s => s.category === 'VESSEL').reduce((acc, s) => acc + s.count, 0);
+        let html = locStats.map(s => `
+          <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${s.badgeClass}">
+            <span class="text-xs font-semibold truncate">${escapeHtml(s.label)}</span>
+            <span class="font-mono text-sm font-extrabold shrink-0">${s.count} 櫃</span>
+          </div>
+        `).join('');
+        if (vesselTotal > 0) {
+          html += `
+            <div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-medium mt-1">
+              <span>其他船舶（V- 開頭）小計</span>
+              <span class="font-mono font-bold text-slate-800">${vesselTotal} 櫃</span>
+            </div>
+          `;
+        }
+        locContainer.innerHTML = html;
+      }
+    }
+
+    function renderLoadDetailTable() {
+      const def = LOAD_METRIC_DEFS.find(d => d.key === state.activeLoadKey) || LOAD_METRIC_DEFS[0];
+      const rawItems = state.load.buckets[def.key] || [];
+      const q = state.loadSearchQuery.trim().toUpperCase();
+      const items = q ? rawItems.filter(i => i.cntrNo.toUpperCase().includes(q)) : rawItems;
+
+      document.getElementById('loadDetailBadge').textContent = `${def.label}：${rawItems.length} 櫃`;
+      document.getElementById('loadDetailDesc').textContent = `判定規則：${def.desc}`;
+      document.getElementById('btnExportLoadDetail').disabled = items.length === 0;
+
+      const container = document.getElementById('loadDetailTableContainer');
+      if (items.length === 0) {
+        container.innerHTML = `
+          <div class="p-8 text-center text-sm text-slate-500">
+            ${rawItems.length === 0 ? `目前「<b>${def.label}</b>」無異常或符合條件的貨櫃（0 櫃）。` : `找不到符合「<b>${escapeHtml(q)}</b>」的櫃號。`}
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = `
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead class="sticky top-0 bg-slate-100 text-slate-600 border-b border-slate-200 z-10">
+            <tr class="whitespace-nowrap">
+              <th class="py-2.5 px-4 font-semibold">#</th>
+              <th class="py-2.5 px-4 font-semibold">櫃號 (Container NO.)</th>
+              <th class="py-2.5 px-3 font-semibold text-center">動態 (QFR)</th>
+              <th class="py-2.5 px-3 font-semibold">ISO</th>
+              <th class="py-2.5 px-3 font-semibold">Plan Vessel</th>
+              <th class="py-2.5 px-3 font-semibold">Current Location</th>
+              <th class="py-2.5 px-3 font-semibold">位置分類說明</th>
+              <th class="py-2.5 px-3 font-semibold text-center">Hold</th>
+              <th class="py-2.5 px-3 font-semibold text-center">NII</th>
+              <th class="py-2.5 px-3 font-semibold">IMO / RF / OOG</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            ${items.map((it, idx) => `
+              <tr class="hover:bg-slate-50">
+                <td class="py-2.5 px-4 text-slate-400 font-mono text-xs">${idx + 1}</td>
+                <td class="py-2.5 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">${escapeHtml(it.cntrNo)}</td>
+                <td class="py-2.5 px-3 text-center font-mono font-semibold text-slate-700">${escapeHtml(it.qfr)}</td>
+                <td class="py-2.5 px-3 font-mono text-slate-600">${escapeHtml(it.isoType)}</td>
+                <td class="py-2.5 px-3 font-mono ${it.planVessel === '(空白)' ? 'text-orange-600 font-bold' : 'text-slate-700'}">${escapeHtml(it.planVessel)}</td>
+                <td class="py-2.5 px-3 font-mono ${!it.currLoc.toUpperCase().startsWith('Y') ? 'text-violet-600 font-bold' : 'text-slate-700'}">${escapeHtml(it.currLoc)}</td>
+                <td class="py-2.5 px-3 text-xs text-slate-600 whitespace-nowrap">${escapeHtml(it.locNote)}</td>
+                <td class="py-2.5 px-3 text-center font-mono ${it.holdInd === 'Y' ? 'text-red-600 font-bold' : 'text-slate-500'}">${escapeHtml(it.holdInd)}</td>
+                <td class="py-2.5 px-3 text-center font-mono ${['Y','R','S'].includes(it.niiInd) ? 'text-teal-600 font-bold' : 'text-slate-500'}">${escapeHtml(it.niiInd)}</td>
+                <td class="py-2.5 px-3 text-xs text-slate-600 whitespace-nowrap">
+                  ${it.imo !== '-' ? `<span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-semibold">IMO ${escapeHtml(it.imo)}</span>` : ''}
+                  ${it.rfTemp !== '-' ? `<span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 font-semibold">${escapeHtml(it.rfTemp)}</span>` : ''}
+                  ${it.oogSummary !== '-' ? `<span class="inline-block px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-semibold">${escapeHtml(it.oogSummary)}</span>` : ''}
+                  ${it.imo === '-' && it.rfTemp === '-' && it.oogSummary === '-' ? '<span class="text-slate-300">-</span>' : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    // =========================================================================
+    // 事件綁定
+    // =========================================================================
+
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handleFile(e.target.files[0]);
+        e.target.value = '';
+      }
+    });
+
+    ['dragenter', 'dragover'].forEach(evtName => {
+      dropZone.addEventListener(evtName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.add('drop-zone-active');
+      });
+    });
+
+    ['dragleave', 'drop'].forEach(evtName => {
+      dropZone.addEventListener(evtName, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.remove('drop-zone-active');
+      });
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+      const files = e.dataTransfer?.files;
+      if (files && files[0]) {
+        handleFile(files[0]);
+      }
+    });
+
+    document.getElementById('btnLoadDemo').addEventListener('click', loadDemoData);
+
+    document.getElementById('btnReset').addEventListener('click', () => {
+      document.getElementById('resultsContainer').classList.add('hidden');
+      document.getElementById('fileInfoBar').classList.add('hidden');
+      document.getElementById('btnReset').classList.add('hidden');
+      showToast('已清除分析結果，請重新上傳檔案。', 'info');
+    });
+
+    document.getElementById('loadSearchInput').addEventListener('input', (e) => {
+      state.loadSearchQuery = e.target.value;
+      renderLoadDetailTable();
+    });
+
+    document.getElementById('dischargeSearchInput').addEventListener('input', (e) => {
+      state.dischargeSearchQuery = e.target.value;
+      renderDischargeDetailTable();
+    });
+
+    document.getElementById('btnExportDischargeDetail').addEventListener('click', () => {
+      const def = DISCHARGE_METRIC_DEFS.find(d => d.key === state.activeDischargeKey) || DISCHARGE_METRIC_DEFS[0];
+      const rawItems = (state.discharge.buckets && state.discharge.buckets[def.key]) || [];
+      const q = state.dischargeSearchQuery.trim().toUpperCase();
+      const items = q ? rawItems.filter(i => i.cntrNo.toUpperCase().includes(q)) : rawItems;
+      if (items.length === 0) return;
+      const headers = ['櫃號', '動態(CNTR QFR)', 'ISO', 'F/E', '重量(Gross WT kg)', 'Current Location', 'IMO Class', 'Reefer Degree', 'OOG摘要', '儲位規劃建議'];
+      const rows = items.map(it => [it.cntrNo, it.qfr, it.isoType, it.fe, it.grossWt || '-', it.currLoc, it.imo, it.rfTemp, it.oogSummary, it.suggestion || '-']);
+      exportToCSV(`卸船貨櫃明細_${def.label}.csv`, headers, rows);
+    });
+
+    document.getElementById('btnExportLoadDetail').addEventListener('click', () => {
+      const def = LOAD_METRIC_DEFS.find(d => d.key === state.activeLoadKey) || LOAD_METRIC_DEFS[0];
+      const rawItems = state.load.buckets[def.key] || [];
+      const q = state.loadSearchQuery.trim().toUpperCase();
+      const items = q ? rawItems.filter(i => i.cntrNo.toUpperCase().includes(q)) : rawItems;
+      if (items.length === 0) return;
+      const headers = ['櫃號', '動態(CNTR QFR)', 'ISO', 'Plan Vessel', 'Current Location', '位置分類說明', 'Hold IND', 'NII Ind', 'IMO Class', 'Reefer Degree', 'OOG摘要'];
+      const rows = items.map(it => [it.cntrNo, it.qfr, it.isoType, it.planVessel, it.currLoc, it.locNote, it.holdInd, it.niiInd, it.imo, it.rfTemp, it.oogSummary]);
+      exportToCSV(`裝船檢核明細_${def.label}.csv`, headers, rows);
+    });
+
+    document.getElementById('btnExportDischargeOOG').addEventListener('click', () => {
+      const list = state.activeOogFilter === 'ALL'
+        ? state.discharge.oogPlans
+        : state.discharge.oogPlans.filter(p => p.tags.includes(state.activeOogFilter));
+      if (list.length === 0) return;
+      const headers = ['櫃號', '動態(CNTR QFR)', '規格(ISO Type)', '櫃型分類', '重量(Gross WT kg)', 'OOG Top', 'OOG Left', 'OOG Right', 'Left+Right', 'OOG Front', 'OOG Back', '儲位規劃建議'];
+      const rows = list.map(p => [p.cntrNo, p.qfrLabel, p.isoType, p.isoTypeLabel || '-', p.grossWt || '-', p.top, p.left, p.right, p.lrSum, p.front, p.back, p.displayText]);
+      exportToCSV(`卸船OOG儲位規劃_${state.activeOogFilter}.csv`, headers, rows);
+    });
+
+    document.getElementById('btnExportNormalFlatRack').addEventListener('click', () => {
+      const list = state.discharge.normalFlatRacks || [];
+      if (list.length === 0) return;
+      const headers = ['櫃號', '動態(CNTR QFR)', '規格(ISO Type)', '櫃型分類', 'F/E', '重量(Gross WT kg)', '儲位規劃建議'];
+      const rows = list.map(p => [p.cntrNo, p.qfrLabel, p.isoType, p.isoTypeLabel || '-', p.fe, p.grossWt || '-', p.suggestion]);
+      exportToCSV('卸船一般平板重櫃_需落地.csv', headers, rows);
+    });
+  </script>
+</body>
+</html>
