@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台北港乾櫃計畫分析工具</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- SheetJS (解析 Excel) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, 'Microsoft JhengHei', sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- 頂部導覽列 -->
+  <header class="bg-slate-900 text-white shadow-md">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <h1 class="text-lg sm:text-xl font-extrabold tracking-tight">台北港乾櫃計畫分析工具</h1>
+        <p class="text-xs text-slate-300 mt-0.5">裝／卸船計畫整合｜TPE 碼頭｜當日往後推兩週｜自動轉換 ISO 櫃型</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="index.html" class="px-3 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1">
+          ← 返回大廳
+        </a>
+        <button id="btnDemo" class="px-3 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-white text-xs sm:text-sm font-semibold transition">
+          載入範例資料
+        </button>
+        <button id="btnExport" class="hidden px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition">
+          匯出 CSV
+        </button>
+        <button id="btnClear" class="hidden px-3 py-2 rounded-lg bg-slate-700 hover:bg-rose-600 text-white text-xs sm:text-sm font-semibold transition">
+          清空
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <!-- 上傳區塊 -->
+    <section id="dropZone" class="bg-white rounded-2xl border-2 border-dashed border-slate-300 hover:border-sky-400 transition p-6 sm:p-8 text-center shadow-sm cursor-pointer">
+      <input id="fileInput" type="file" accept=".xlsx,.xls" class="hidden" />
+      <div class="mx-auto w-12 h-12 rounded-full bg-sky-50 text-sky-600 flex items-center justify-center mb-3">
+        <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+        </svg>
+      </div>
+      <h2 class="text-base sm:text-lg font-bold text-slate-800">拖曳或點擊上傳 Excel 檔案（乾櫃計畫表）</h2>
+      <p class="text-xs sm:text-sm text-slate-500 mt-1">自動讀取「裝」與「卸」兩個分頁，同一船舶合併顯示並依日期排序</p>
+      <div class="mt-4 text-left max-w-2xl mx-auto bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-600 space-y-1">
+        <div class="font-bold text-slate-700 mb-1">目前套用規則：</div>
+        <ul class="list-disc list-inside space-y-0.5">
+          <li>讀取分頁：同時讀取<b>「裝」</b>與<b>「卸」</b>分頁，同一船舶（<code>VSL</code> + <code>VOY</code> + <code>ETA</code>）合併顯示在一起</li>
+          <li>碼頭：僅篩選 <b>TPE</b></li>
+          <li>ETA 範圍：<b>解析當日（含當日）往後推兩週（+14 天）</b></li>
+          <li>櫃型轉換：<code>45'</code> = <b>L5G1</b>、<code>40'HC</code> = <b>45G1</b>、<code>40'SD</code> = <b>42G1</b>、<code>20'SD</code> = <b>22G1</b>（數量為 0 不顯示；<b>完全無需求的船不顯示</b>）</li>
+          <li>顯示欄位：船名 (VSL)、航次 (VOY)、ETA、裝／卸各自 ISO 櫃型數量、卸貨港（僅裝船，五碼英文字如 <code>HKHKG</code>）</li>
+          <li>同船裝卸提示：同一船舶若同時裝卸<b>同一種櫃型</b>（例：裝 <code>45G1</code> 又卸 <code>45G1</code>），自動標示<b>「同船裝卸」</b></li>
+          <li>排序方式：按 <b>ETA 日期</b>由近到遠排序</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 基準日期控制列 -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <label for="baseDateInput" class="text-xs sm:text-sm font-bold text-slate-700">基準日期（解析當日）：</label>
+        <input id="baseDateInput" type="date" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-sky-500" />
+      </div>
+      <div id="rangeText" class="text-xs sm:text-sm font-semibold text-sky-700"></div>
+    </section>
+
+    <!-- 結果區 -->
+    <div id="resultContainer" class="hidden space-y-5">
+      <!-- 總量統計卡片 -->
+      <section class="space-y-2">
+        <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">裝船總需求量 (Load)</div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" id="summaryLoadCards"></div>
+      </section>
+      <section class="space-y-2">
+        <div class="text-xs font-bold text-slate-500 uppercase tracking-wider">卸船總需求量 (Discharge)</div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" id="summaryDischCards"></div>
+      </section>
+
+      <!-- 明細表 -->
+      <section class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="px-5 py-3.5 bg-slate-800 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <h3 class="text-sm sm:text-base font-bold">裝／卸船計畫明細（TPE｜兩週內｜同一船舶合併｜依 ETA 排序）</h3>
+          <span id="rowCountBadge" class="text-xs font-bold px-2.5 py-1 rounded-full bg-white/20 w-fit">0 筆</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs sm:text-sm text-left">
+            <thead class="bg-slate-100 text-slate-600 text-[11px] font-bold uppercase">
+              <tr>
+                <th class="px-4 py-3">ETA</th>
+                <th class="px-4 py-3">船名 (VSL)</th>
+                <th class="px-4 py-3">航次 (VOY)</th>
+                <th class="px-4 py-3">裝船 (Load)</th>
+                <th class="px-4 py-3">卸船 (Discharge)</th>
+                <th class="px-4 py-3">卸貨港</th>
+              </tr>
+            </thead>
+            <tbody id="resultBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- 提示訊息 -->
+    <div id="toastBox" class="hidden fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-semibold text-white bg-slate-900 transition"></div>
+  </main>
+
+  <script>
+    // ==================== 全域狀態 ====================
+    let rawLoadRows = []; // 解析後的原始「裝」資料列
+    let rawDischRows = []; // 解析後的原始「卸」資料列
+    let filteredResults = []; // 合併、篩選、排序後的結果
+    // ISO 櫃型對照表
+    const ISO_MAP = [
+      { key: '45', iso: 'L5G1', label: "45'", badge: 'bg-purple-100 text-purple-800 border-purple-200' },
+      { key: '40hc', iso: '45G1', label: "40'HC", badge: 'bg-sky-100 text-sky-800 border-sky-200' },
+      { key: '40sd', iso: '42G1', label: "40'SD", badge: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+      { key: '20sd', iso: '22G1', label: "20'SD", badge: 'bg-amber-100 text-amber-800 border-amber-200' }
+    ];
+
+    // 初始化基準日期為今天
+    const baseDateInput = document.getElementById('baseDateInput');
+    function getTodayStr() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    baseDateInput.value = getTodayStr();
+
+    function toNum(val) {
+      if (val === null || val === undefined || val === '') return 0;
+      const num = parseFloat(String(val).replace(/,/g, '').trim());
+      return Number.isFinite(num) ? num : 0;
+    }
+
+    function formatDate(d) {
+      if (!d || !(d instanceof Date) || isNaN(d.getTime())) return '-';
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}/${m}/${day}`;
+    }
+
+    function updateRangeDisplay() {
+      const parts = (baseDateInput.value || getTodayStr()).split('-');
+      const start = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(start);
+      end.setDate(end.getDate() + 14);
+      end.setHours(23, 59, 59, 999);
+      document.getElementById('rangeText').textContent = `篩選區間：${formatDate(start)} ～ ${formatDate(end)}`;
+      return { start, end };
+    }
+
+    function parseEtaDate(etaVal, yearVal) {
+      if (!etaVal && etaVal !== 0) return null;
+      if (etaVal instanceof Date && !isNaN(etaVal.getTime())) {
+        return new Date(etaVal.getFullYear(), etaVal.getMonth(), etaVal.getDate());
+      }
+      const fallbackYear = parseInt(String(yearVal || '').trim(), 10) || new Date().getFullYear();
+      if (typeof etaVal === 'number') {
+        const dt = new Date(Math.round((etaVal - 25569) * 86400 * 1000));
+        if (!isNaN(dt.getTime())) {
+          return new Date(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
+        }
+      }
+      const s = String(etaVal).trim();
+      const ymdMatch = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+      if (ymdMatch) {
+        return new Date(parseInt(ymdMatch[1], 10), parseInt(ymdMatch[2], 10) - 1, parseInt(ymdMatch[3], 10));
+      }
+      const mdMatch = s.match(/^(\d{1,2})[\/\-](\d{1,2})/);
+      if (mdMatch) {
+        return new Date(fallbackYear, parseInt(mdMatch[1], 10) - 1, parseInt(mdMatch[2], 10));
+      }
+      const parsed = new Date(s);
+      if (!isNaN(parsed.getTime())) {
+        return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      }
+      return null;
+    }
+
+    function showToast(msg, isError = false) {
+      const box = document.getElementById('toastBox');
+      box.textContent = msg;
+      box.className = `fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-semibold text-white transition ${isError ? 'bg-rose-600' : 'bg-slate-900'}`;
+      box.classList.remove('hidden');
+      clearTimeout(box._timer);
+      box._timer = setTimeout(() => box.classList.add('hidden'), 3200);
+    }
+
+    // 執行篩選、轉換、合併同一船舶、排序與渲染
+    function applyFilterAndRender() {
+      const { start, end } = updateRangeDisplay();
+      const hasData = rawLoadRows.length > 0 || rawDischRows.length > 0;
+      document.getElementById('resultContainer').classList.toggle('hidden', !hasData);
+      document.getElementById('btnExport').classList.toggle('hidden', !hasData);
+      document.getElementById('btnClear').classList.toggle('hidden', !hasData);
+      if (!hasData) return;
+
+      // 使用 Map 以 VSL + VOY + ETA 作為同一船舶鍵值，將裝與卸顯示在一起
+      const vesselMap = new Map();
+      const getOrCreateEntry = (r) => {
+        const etaText = formatDate(r.etaDate);
+        const vsl = r.vsl || '-';
+        const voy = r.voy || '-';
+        const key = `${vsl.toUpperCase()}|${voy.toUpperCase()}|${etaText}`;
+        if (!vesselMap.has(key)) {
+          vesselMap.set(key, {
+            etaDate: r.etaDate,
+            etaText,
+            vsl,
+            voy,
+            loadQtys: { L5G1: 0, '45G1': 0, '42G1': 0, '22G1': 0 },
+            dischQtys: { L5G1: 0, '45G1': 0, '42G1': 0, '22G1': 0 },
+            pods: new Set()
+          });
+        }
+        return vesselMap.get(key);
+      };
+
+      const passBaseFilter = (r) => {
+        if (String(r.terminal || '').trim().toUpperCase() !== 'TPE') return false;
+        if (!r.etaDate) return false;
+        if (r.etaDate < start || r.etaDate > end) return false;
+        return true;
+      };
+
+      // 處理「裝」
+      for (const r of rawLoadRows) {
+        if (!passBaseFilter(r)) continue;
+        const q = { L5G1: toNum(r.c45), '45G1': toNum(r.c40hc), '42G1': toNum(r.c40sd), '22G1': toNum(r.c20sd) };
+        if (q.L5G1 + q['45G1'] + q['42G1'] + q['22G1'] === 0) continue;
+
+        const entry = getOrCreateEntry(r);
+        entry.loadQtys.L5G1 += q.L5G1;
+        entry.loadQtys['45G1'] += q['45G1'];
+        entry.loadQtys['42G1'] += q['42G1'];
+        entry.loadQtys['22G1'] += q['22G1'];
+
+        const podRaw = String(r.pod || '').trim().toUpperCase();
+        const podMatch = podRaw.match(/[A-Z]{5}/);
+        const podClean = podMatch ? podMatch[0] : podRaw;
+        if (podClean) entry.pods.add(podClean);
+      }
+
+      // 處理「卸」
+      for (const r of rawDischRows) {
+        if (!passBaseFilter(r)) continue;
+        const q = { L5G1: toNum(r.c45), '45G1': toNum(r.c40hc), '42G1': toNum(r.c40sd), '22G1': toNum(r.c20sd) };
+        if (q.L5G1 + q['45G1'] + q['42G1'] + q['22G1'] === 0) continue;
+
+        const entry = getOrCreateEntry(r);
+        entry.dischQtys.L5G1 += q.L5G1;
+        entry.dischQtys['45G1'] += q['45G1'];
+        entry.dischQtys['42G1'] += q['42G1'];
+        entry.dischQtys['22G1'] += q['22G1'];
+      }
+
+      // 轉換為陣列並依 ETA 日期由近到遠排序
+      const list = Array.from(vesselMap.values()).map(it => {
+        const sameTypeOverlaps = ['L5G1', '45G1', '42G1', '22G1'].filter(
+          k => it.loadQtys[k] > 0 && it.dischQtys[k] > 0
+        );
+        return {
+          ...it,
+          sameTypeOverlaps,
+          hasSameLoadDisch: sameTypeOverlaps.length > 0,
+          podText: Array.from(it.pods).join(', ') || '-'
+        };
+      });
+      list.sort((a, b) => a.etaDate - b.etaDate);
+      filteredResults = list;
+
+      // 加總裝與卸各 ISO 櫃型
+      const loadTotals = { L5G1: 0, '45G1': 0, '42G1': 0, '22G1': 0 };
+      const dischTotals = { L5G1: 0, '45G1': 0, '42G1': 0, '22G1': 0 };
+      for (const it of list) {
+        for (const k of ['L5G1', '45G1', '42G1', '22G1']) {
+          loadTotals[k] += it.loadQtys[k];
+          dischTotals[k] += it.dischQtys[k];
+        }
+      }
+
+      // 渲染裝／卸總量卡片
+      const renderCards = (elId, totals, borderClass) => {
+        document.getElementById(elId).innerHTML = ISO_MAP.map(m => `
+          <div class="bg-white rounded-2xl border ${borderClass} p-4 shadow-xs">
+            <div class="text-xs font-bold text-slate-500">${m.iso} <span class="font-normal">(${m.label})</span></div>
+            <div class="text-2xl sm:text-3xl font-extrabold font-mono text-slate-900 mt-1">${totals[m.iso].toLocaleString()}</div>
+          </div>
+        `).join('');
+      };
+      renderCards('summaryLoadCards', loadTotals, 'border-emerald-200');
+      renderCards('summaryDischCards', dischTotals, 'border-indigo-200');
+
+      document.getElementById('rowCountBadge').textContent = `${list.length} 航次`;
+
+      const tbody = document.getElementById('resultBody');
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400">此日期區間內無 TPE 裝／卸船計畫資料</td></tr>`;
+        return;
+      }
+
+      const renderChips = (qtys) => {
+        const chips = ISO_MAP
+          .filter(m => qtys[m.iso] > 0)
+          .map(m => `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-bold ${m.badge}">${m.iso}: <span class="font-mono">${qtys[m.iso]}</span></span>`)
+          .join('');
+        return chips ? `<div class="flex flex-wrap gap-1.5">${chips}</div>` : `<span class="text-slate-300 text-xs">-</span>`;
+      };
+
+      tbody.innerHTML = list.map(it => `
+        <tr class="${it.hasSameLoadDisch ? 'bg-amber-50/70 hover:bg-amber-100/60' : 'hover:bg-slate-50'}">
+          <td class="px-4 py-3 font-mono font-semibold text-slate-800 whitespace-nowrap">${it.etaText}</td>
+          <td class="px-4 py-3 font-bold text-slate-900 whitespace-nowrap">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span>${it.vsl}</span>
+              ${it.hasSameLoadDisch ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-bold" title="重疊櫃型：${it.sameTypeOverlaps.join(', ')}">同船裝卸 (${it.sameTypeOverlaps.join('/')})</span>` : ''}
+            </div>
+          </td>
+          <td class="px-4 py-3 font-mono text-slate-700 whitespace-nowrap">${it.voy}</td>
+          <td class="px-4 py-3">${renderChips(it.loadQtys)}</td>
+          <td class="px-4 py-3">${renderChips(it.dischQtys)}</td>
+          <td class="px-4 py-3 font-mono font-semibold text-slate-700 whitespace-nowrap">${it.podText}</td>
+        </tr>`).join('');
+    }
+
+    // 解析單一分頁共用函式
+    function parsePlanSheet(sheet, isLoad) {
+      if (!sheet) return [];
+      const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+      let headerIdx = -1;
+      for (let i = 0; i < Math.min(10, matrix.length); i++) {
+        const rowText = matrix[i].map(c => String(c || '').trim().toUpperCase()).join('|');
+        if (rowText.includes('VSL') && rowText.includes('ETA')) {
+          headerIdx = i;
+          break;
+        }
+      }
+      if (headerIdx === -1) headerIdx = 2; // 預設第 3 列
+
+      const headers = (matrix[headerIdx] || []).map(c => String(c || '').trim().toUpperCase().replace(/\s+/g, ''));
+      const findCol = (cands) => {
+        const exactIdx = headers.findIndex(h => cands.some(c => h === c));
+        if (exactIdx !== -1) return exactIdx;
+        return headers.findIndex(h => cands.some(c => h.includes(c)));
+      };
+
+      const idxYear = findCol(['YEAR']);
+      const idxVsl = findCol(['VSL']);
+      const idxVoy = findCol(['VOY']);
+      const idxEta = findCol(['ETA']);
+      const idxTerm = findCol(['碼頭', 'TERMINAL']);
+      const idx45 = findCol(["45'"]);
+      const idx40hc = findCol(["40'HC"]);
+      const idx40sd = findCol(["40'SD"]);
+      const idx20sd = findCol(["20'SD"]);
+      const idxPod = isLoad ? findCol(['卸貨港', 'POD']) : -1;
+
+      const parsed = [];
+      for (let r = headerIdx + 1; r < matrix.length; r++) {
+        const row = matrix[r];
+        if (!row || row.length === 0) continue;
+        const vsl = idxVsl >= 0 ? String(row[idxVsl] ?? '').trim() : '';
+        if (!vsl) continue;
+
+        const yearVal = idxYear >= 0 ? row[idxYear] : '';
+        const etaVal = idxEta >= 0 ? row[idxEta] : '';
+        parsed.push({
+          vsl,
+          voy: idxVoy >= 0 ? String(row[idxVoy] ?? '').trim() : '',
+          etaDate: parseEtaDate(etaVal, yearVal),
+          terminal: idxTerm >= 0 ? String(row[idxTerm] ?? '').trim() : '',
+          c45: idx45 >= 0 ? row[idx45] : 0,
+          c40hc: idx40hc >= 0 ? row[idx40hc] : 0,
+          c40sd: idx40sd >= 0 ? row[idx40sd] : 0,
+          c20sd: idx20sd >= 0 ? row[idx20sd] : 0,
+          pod: idxPod >= 0 ? String(row[idxPod] ?? '').trim() : ''
+        });
+      }
+      return parsed;
+    }
+
+    // 解析 Excel 的「裝」與「卸」分頁
+    async function handleFile(file) {
+      if (!file) return;
+      if (typeof XLSX === 'undefined') {
+        showToast('解析引擎 (SheetJS) 尚未載入，請檢查網路連線', true);
+        return;
+      }
+      try {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: true });
+        const loadSheetName = wb.SheetNames.find(n => n.includes('裝'));
+        const dischSheetName = wb.SheetNames.find(n => n.includes('卸'));
+
+        rawLoadRows = loadSheetName ? parsePlanSheet(wb.Sheets[loadSheetName], true) : [];
+        rawDischRows = dischSheetName ? parsePlanSheet(wb.Sheets[dischSheetName], false) : [];
+
+        applyFilterAndRender();
+        showToast(`解析完成！裝：${rawLoadRows.length} 筆｜卸：${rawDischRows.length} 筆`);
+      } catch (err) {
+        console.error(err);
+        showToast(`解析失敗：${err.message || err}`, true);
+      }
+    }
+
+    // 範例資料（同時包含裝與卸，示範同一船舶合併顯示）
+    function loadDemoData() {
+      const parts = baseDateInput.value.split('-');
+      const d0 = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+      const addDays = n => { const x = new Date(d0); x.setDate(x.getDate() + n); return x; };
+
+      rawLoadRows = [
+        { vsl: 'W295', voy: 'S076', etaDate: addDays(5), terminal: 'TPE', c45: 0, c40hc: 100, c40sd: 0, c20sd: 50, pod: 'HKHKG' },
+        { vsl: 'EVGI', voy: '0124N', etaDate: addDays(2), terminal: 'TPE', c45: 10, c40hc: 80, c40sd: 20, c20sd: 0, pod: 'JPTYO' }
+      ];
+      rawDischRows = [
+        { vsl: 'W295', voy: 'S076', etaDate: addDays(5), terminal: 'TPE', c45: 0, c40hc: 40, c40sd: 0, c20sd: 20 },
+        { vsl: 'BORD', voy: '1644S', etaDate: addDays(7), terminal: 'TPE', c45: 0, c40hc: 150, c40sd: 0, c20sd: 30 },
+        { vsl: 'TCG1', voy: '0001S', etaDate: addDays(4), terminal: 'TCG', c45: 0, c40hc: 200, c40sd: 0, c20sd: 0 }
+      ];
+      applyFilterAndRender();
+      showToast('已載入裝／卸範例資料（同一船舶已自動合併顯示）');
+    }
+
+    // 匯出 CSV
+    function exportCsv() {
+      const headers = ['ETA', 'VSL', 'VOY', '同船裝卸', '裝_L5G1', '裝_45G1', '裝_42G1', '裝_22G1', '卸_L5G1', '卸_45G1', '卸_42G1', '卸_22G1', '卸貨港'];
+      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = filteredResults.map(it => [
+        it.etaText, it.vsl, it.voy,
+        it.hasSameLoadDisch ? `同船裝卸 (${it.sameTypeOverlaps.join('/')})` : '',
+        it.loadQtys.L5G1 || '', it.loadQtys['45G1'] || '', it.loadQtys['42G1'] || '', it.loadQtys['22G1'] || '',
+        it.dischQtys.L5G1 || '', it.dischQtys['45G1'] || '', it.dischQtys['42G1'] || '', it.dischQtys['22G1'] || '',
+        it.podText === '-' ? '' : it.podText
+      ]);
+      const csv = '\uFEFF' + [headers.map(esc).join(','), ...rows.map(r => r.map(esc).join(','))].join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `台北港乾櫃裝卸計畫_${baseDateInput.value}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // ==================== 事件綁定 ====================
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', e => { handleFile(e.target.files[0]); fileInput.value = ''; });
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('border-sky-500', 'bg-sky-50'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-sky-500', 'bg-sky-50'));
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropZone.classList.remove('border-sky-500', 'bg-sky-50');
+      handleFile(e.dataTransfer.files[0]);
+    });
+    baseDateInput.addEventListener('change', applyFilterAndRender);
+    document.getElementById('btnDemo').addEventListener('click', loadDemoData);
+    document.getElementById('btnExport').addEventListener('click', exportCsv);
+    document.getElementById('btnClear').addEventListener('click', () => {
+      rawLoadRows = [];
+      rawDischRows = [];
+      filteredResults = [];
+      applyFilterAndRender();
+      showToast('已清空資料');
+    });
+
+    updateRangeDisplay();
+  </script>
+</body>
+</html>
