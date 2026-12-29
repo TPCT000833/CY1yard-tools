@@ -205,11 +205,11 @@
         <!-- 裝船額外檢核卡片 -->
         <div id="loadExtraCards" class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4"></div>
 
-        <!-- 非自動儲區提醒 -->
-        <div id="invalidLocBox" class="hidden bg-white rounded-2xl shadow-sm border border-fuchsia-200 p-4">
-          <h3 class="text-sm font-bold text-fuchsia-800 mb-2">非自動儲區裝船貨櫃提醒（不在 A3-A6 / B2-B6 / C2-C6 / D2-D6 / E5-E6）</h3>
-          <div id="invalidLocChips" class="flex flex-wrap gap-2"></div>
-        </div>
+        <!-- 裝船基本卡片 -->
+        <div id="loadBasicCards" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4"></div>
+
+        <!-- 裝船額外檢核卡片 -->
+        <div id="loadExtraCards" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"></div>
 
         <!-- 未進站貨櫃實際位置統計 -->
         <div id="notInYardLocBox" class="hidden bg-white rounded-2xl shadow-sm border border-rose-200 p-4">
@@ -276,14 +276,13 @@
         { key: 'rf', label: '冷凍櫃 (RF)', color: 'sky', desc: 'Reefer Degree 有溫度值' },
         { key: 'oog', label: '超規櫃 (OOG)', color: 'amber', desc: 'T/L/R/F/B 任一 ≠ 0' },
         { key: 'empty', label: '空櫃 (Empty)', color: 'slate', desc: 'F/E 為 E' },
-        { key: 'restow', label: '翻艙櫃', color: 'violet', desc: 'QFR=S 且 V- 開頭' }
+        { key: 'unplanned', label: '未配艙', color: 'orange', desc: 'Plan Vessel 非 V- 開頭' }
       ],
       extra: [
-        { key: 'unplanned', label: '未配艙', color: 'orange', desc: 'Plan Vessel 非 V- 開頭' },
         { key: 'notInYard', label: '未進站', color: 'red', desc: '非 Y 開頭（排除翻艙）' },
-        { key: 'invalidLoc', label: '非自動儲區', color: 'fuchsia', desc: '不在自動儲區範圍內' },
         { key: 'hold', label: 'Hold 櫃', color: 'yellow', desc: 'Hold IND 為 Y' },
-        { key: 'noNii', label: '未儀檢', color: 'teal', desc: 'NII Ind 為 Y/R/S' }
+        { key: 'noNii', label: '未儀檢', color: 'teal', desc: 'NII Ind 為 Y/R/S' },
+        { key: 'invalidLoc', label: '非自動儲區', color: 'fuchsia', desc: '不在自動儲區範圍內' }
       ]
     };
 
@@ -588,7 +587,6 @@
       renderMetricCards('loadExtraCards', LOAD_METRIC_DEFS.extra, data.load, '裝船');
       renderOogSection(data.discharge.buckets.oogPlans);
       renderFlatrackSection(data.discharge.buckets.flatrackNormals);
-      renderInvalidLoc(data.load.invalidLocCount);
       renderNotInYardLoc(data.load.notInYardLocCount);
     }
 
