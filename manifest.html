@@ -64,12 +64,12 @@
         <ul class="list-disc list-inside space-y-1">
           <li><b>基本貨櫃分類</b>：<b>危險櫃 (DG)</b>＝<code>IMO Class</code> 非空；<b>冷凍櫃 (RF)</b>＝<code>Reefer Degree</code> 非空（僅看有無溫度值，不看櫃型）；<b>超規櫃 (OOG)</b>＝<code>T/L/R/F/B</code> 任一 <code>≠ 0</code>；<b>空櫃 (Empty)</b>＝<code>F/E</code> 為 <code>E</code>。</li>
           <li><b>OOG 常見櫃型</b>：<code>45U*</code>（45呎開頂）、<code>42U*</code>（42呎開頂）、<code>45P*</code>（45呎平板）、<code>42P*</code>（42呎平板）。</li>
-          <li><b>未超高超規櫃</b>：<code>Top = 0</code> 但左/右/前/後任一 <code>≠ 0</code> → 不論動態一律「落地」（若重量 <code>&gt;= 35,000 kg</code> 則改上板）。</li>
+          <li><b>未超高超規櫃</b>：<code>Top = 0</code> 但左/右/前/後任一 <code>≠ 0</code> 且 <code>F/E = F</code> → 不論動態一律「落地」（若重量 <code>&gt;= 35,000 kg</code> 則改上板）。</li>
           <li><b>超高超低板</b>：45呎（<code>45U*</code>/<code>45P*</code>/<code>45*</code>）<code>Top &gt;= 120</code> 或 42呎（<code>42U*</code>/<code>42P*</code>/<code>42*</code>）<code>Top &gt;= 150</code>；O/X 櫃「需使用超低板」、I 櫃「落地」。</li>
           <li><b>超寬兩格子</b>：<code>Left + Right &gt;= 50</code>；O/X 櫃與 I 櫃未超重且未超高時皆建議「落地」；若需上板（超重或超高）則標示「放置於兩格子中間」。</li>
           <li><b>一般 OOG 預設規則</b>：<code>I、O、X</code> 櫃只要不符合其他條件，一律建議「上板」（須符合 RS 最大作業重量）。</li>
           <li><b>重量檢核 (Gross WT)</b>：單位為公斤；原需「落地」但 <code>&gt;= 35,000 kg</code>（達 35 公噸 RS 最大荷重），自動改套用上板規則。</li>
-          <li><b>裝船檢核</b>：未配艙（<code>Plan&lt;/br&gt;Vessel</code> 非 <code>V-</code> 開頭）、未進站（非 <code>Y</code> 開頭，排除翻艙櫃）、<b>非自動儲區</b>（不在 <code>Y-A3~A6, B2~B6, C2~C6, D2~D6, E5~E6</code>）、Hold（<code>Y</code>）、未儀檢（<code>Y/R/S</code>）、翻艙櫃（<code>QFR=S</code> 且 <code>Current Location</code> 為 <code>V-</code> 開頭）。</li>
+          <li><b>裝船檢核</b>：未配艙（<code>Plan&lt;/br&gt;Vessel</code> 非 <code>V-</code> 開頭，並細分 I/O/X/U）、未進站（非 <code>Y</code> 開頭、排除翻艙櫃且 <code>Plan Vessel</code> 須為 <code>V</code> 開頭）、<b>非自動儲區</b>（不在 <code>Y-A3~A6, B2~B6, C2~C6, D2~D6, E5~E6</code>）、Hold（<code>Y</code>）、未儀檢（<code>Y/R/S</code>）、翻艙櫃（<code>QFR=S</code> 且 <code>Current Location</code> 為 <code>V-</code> 開頭）。</li>
         </ul>
       </div>
     </section>
@@ -374,6 +374,7 @@
     function evaluateDischargeOOG(row, oogInfo, vesselName) {
       const cntrNo = String(getField(row, ['Container NO.', 'Container NO', 'ContainerNo', 'CNTR NO']) ?? '').trim() || '(無櫃號)';
       const qfr = String(getField(row, ['CNTR QFR', 'QFR']) ?? '').trim().toUpperCase() || '-';
+      const fe = String(getField(row, ['F/E', 'FE', 'Full/Empty']) ?? '').trim().toUpperCase() || '-';
       const isoType = String(getField(row, ['ISO Type', 'ISOType', 'ISO']) ?? '').trim().toUpperCase() || '-';
       const isoInfo = getIsoTypeInfo(isoType);
       const grossWt = toNum(getField(row, ['Gross WT', 'GrossWT', 'Weight', 'WT']));
@@ -389,7 +390,7 @@
       const is42Over = isoInfo.size === 42 && top >= 150;
       const isOverHeight = is45Over || is42Over;
       const isOverWidth = lrSum >= 50;
-      const isUnover = top === 0 && (left !== 0 || right !== 0 || front !== 0 || back !== 0);
+      const isUnover = fe === 'F' && top === 0 && (left !== 0 || right !== 0 || front !== 0 || back !== 0);
 
       // 判定是否必須上板：
       // 1. 超重 >= 35,000 kg：不論動態與型態一律必須上板
@@ -456,8 +457,10 @@
       let restowEmpty = 0;
       const notInYardLocCount = {};
       const invalidLocCount = {};
+      const unplannedQfrCount = { I: 0, O: 0, X: 0, U: 0 };
+      const emptyCarrierIsoCount = {};
       if (!Array.isArray(rows) || rows.length === 0) {
-        return { buckets, restowFull, restowEmpty, notInYardLocCount, invalidLocCount };
+        return { buckets, restowFull, restowEmpty, notInYardLocCount, invalidLocCount, unplannedQfrCount, emptyCarrierIsoCount };
       }
 
       for (const row of rows) {
@@ -468,6 +471,7 @@
         const qfrRaw = String(getField(row, ['CNTR QFR', 'QFR']) ?? '').trim().toUpperCase();
         const feRaw = String(getField(row, ['F/E', 'FE', 'Full/Empty']) ?? '').trim().toUpperCase();
         const isoUpper = String(getField(row, ['ISO Type', 'ISOType', 'ISO']) ?? '').trim().toUpperCase();
+        const carrier = String(getField(row, ['Carrier', 'OPR', 'Operator', 'Line']) ?? '').trim().toUpperCase() || 'UNKNOWN';
         const grossWt = toNum(getField(row, ['Gross WT', 'GrossWT', 'Weight', 'WT']));
         const currLoc = String(getField(row, ['Current Location', 'CurrentLocation', 'Location', 'Loc']) ?? '').trim();
         const imoClass = String(getField(row, ['IMO Class', 'IMOClass', 'IMO', 'IMD', 'IMDG', 'DG', 'UNNO']) ?? '').trim();
@@ -481,14 +485,20 @@
 
         if (imoClass) buckets.dg.push({ ...item, note: `IMO: ${imoClass}` });
         if (reeferDeg) buckets.rf.push({ ...item, note: `Reefer: ${reeferDeg}` });
-        if (feRaw === 'E') buckets.empty.push({ ...item, note: '空櫃' });
+        if (feRaw === 'E') {
+          buckets.empty.push({ ...item, note: `空櫃 (${carrier}/${isoUpper || '-'})` });
+          if (type === 'discharge') {
+            const key = `${carrier}/${isoUpper || '-'}`;
+            emptyCarrierIsoCount[key] = (emptyCarrierIsoCount[key] || 0) + 1;
+          }
+        }
 
         if (oogInfo.isOog) {
           buckets.oog.push({ ...item, note: `T:${oogInfo.top} L:${oogInfo.left} R:${oogInfo.right}` });
           if (type === 'discharge') {
             buckets.oogPlans.push(evaluateDischargeOOG(row, oogInfo, vesselName));
           }
-        } else if (type === 'discharge' && (isoUpper.startsWith('42P') || isoUpper.startsWith('45P'))) {
+        } else if (type === 'discharge' && feRaw === 'F' && (isoUpper.startsWith('42P') || isoUpper.startsWith('45P'))) {
           const isOverWeight = grossWt >= 35000;
           const qfrLabelMap = { I: 'I (進口)', O: 'O (出口)', X: 'X (轉口)', U: 'U (未知)' };
           buckets.flatrackNormals.push({
@@ -507,8 +517,11 @@
           }
           if (!planVessel.toUpperCase().startsWith('V-')) {
             buckets.unplanned.push({ ...item, note: planVessel ? `Plan Vessel: ${planVessel} (非 V- 開頭)` : 'Plan Vessel 空白' });
+            if (['I', 'O', 'X', 'U'].includes(qfrRaw)) {
+              unplannedQfrCount[qfrRaw] = (unplannedQfrCount[qfrRaw] || 0) + 1;
+            }
           }
-          if (!isRestow && !currLoc.toUpperCase().startsWith('Y')) {
+          if (!isRestow && !currLoc.toUpperCase().startsWith('Y') && planVessel.toUpperCase().startsWith('V')) {
             buckets.notInYard.push({ ...item, note: '未進站' });
             const locKey = currLoc || '(空白)';
             notInYardLocCount[locKey] = (notInYardLocCount[locKey] || 0) + 1;
@@ -526,7 +539,7 @@
         }
       }
 
-      return { buckets, restowFull, restowEmpty, notInYardLocCount, invalidLocCount };
+      return { buckets, restowFull, restowEmpty, notInYardLocCount, invalidLocCount, unplannedQfrCount, emptyCarrierIsoCount };
     }
 
     // 合併多船分析結果
@@ -537,7 +550,7 @@
       }
       const emptyAnalysis = () => ({
         buckets: { total: 0, dg: [], rf: [], oog: [], empty: [], restow: [], unplanned: [], notInYard: [], invalidLoc: [], hold: [], noNii: [], oogPlans: [], flatrackNormals: [] },
-        restowFull: 0, restowEmpty: 0, notInYardLocCount: {}, invalidLocCount: {}
+        restowFull: 0, restowEmpty: 0, notInYardLocCount: {}, invalidLocCount: {}, unplannedQfrCount: { I: 0, O: 0, X: 0, U: 0 }, emptyCarrierIsoCount: {}
       });
       const merged = { id: 'ALL', name: '全部船舶統整', discharge: emptyAnalysis(), load: emptyAnalysis() };
       for (const v of vessels) {
@@ -553,6 +566,12 @@
           }
           for (const [loc, cnt] of Object.entries(v[side].invalidLocCount || {})) {
             merged[side].invalidLocCount[loc] = (merged[side].invalidLocCount[loc] || 0) + cnt;
+          }
+          for (const [q, cnt] of Object.entries(v[side].unplannedQfrCount || {})) {
+            merged[side].unplannedQfrCount[q] = (merged[side].unplannedQfrCount[q] || 0) + cnt;
+          }
+          for (const [k, cnt] of Object.entries(v[side].emptyCarrierIsoCount || {})) {
+            merged[side].emptyCarrierIsoCount[k] = (merged[side].emptyCarrierIsoCount[k] || 0) + cnt;
           }
         }
       }
@@ -636,6 +655,23 @@
               <span class="px-2 py-0.5 rounded-md bg-violet-100 text-violet-800 text-[11px] font-bold">翻艙重櫃: ${analysis.restowFull}</span>
               <span class="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-bold">翻艙空櫃: ${analysis.restowEmpty}</span>
             </div>`;
+        } else if (d.key === 'unplanned' && sideLabel === '裝船') {
+          const qc = analysis.unplannedQfrCount || { I: 0, O: 0, X: 0, U: 0 };
+          extraHtml = `
+            <div class="mt-2 flex flex-wrap gap-1">
+              <span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold font-mono">I:${qc.I || 0}</span>
+              <span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold font-mono">O:${qc.O || 0}</span>
+              <span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold font-mono">X:${qc.X || 0}</span>
+              <span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold font-mono">U:${qc.U || 0}</span>
+            </div>`;
+        } else if (d.key === 'empty' && sideLabel === '卸船') {
+          const entries = Object.entries(analysis.emptyCarrierIsoCount || {}).sort((a, b) => b[1] - a[1]);
+          if (entries.length > 0) {
+            extraHtml = `
+              <div class="mt-2 flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                ${entries.map(([k, cnt]) => `<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-[10px] font-bold font-mono">${k}/${cnt}</span>`).join('')}
+              </div>`;
+          }
         }
         return `
           <button onclick="openMetricModal('${sideLabel}', '${d.key}', '${d.label}')" class="text-left p-4 rounded-2xl border transition shadow-xs hover:shadow-md ${style}">
@@ -889,7 +925,10 @@
         { 'Container NO.': 'EGHU2233445', 'CNTR QFR': 'O', 'F/E': 'F', 'ISO Type': '42P0', 'Gross WT': 31000, 'OOG Top': 150, 'OOG Left': 25, 'OOG Right': 25, 'OOG Front': 0, 'OOG Back': 0 },
         { 'Container NO.': 'EGHU3344556', 'CNTR QFR': 'I', 'F/E': 'F', 'ISO Type': '42U0', 'Gross WT': 35000, 'OOG Top': 0, 'OOG Left': 10, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
         { 'Container NO.': 'EGHU4455667', 'CNTR QFR': 'I', 'F/E': 'F', 'ISO Type': '42P0', 'Gross WT': 36000, 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
-        { 'Container NO.': 'EGHU5566778', 'CNTR QFR': 'O', 'F/E': 'F', 'ISO Type': '40R1', 'Gross WT': 22000, 'Reefer Degree': '-18C', 'IMO Class': '3' }
+        { 'Container NO.': 'EGHU5566778', 'CNTR QFR': 'O', 'F/E': 'F', 'ISO Type': '40R1', 'Gross WT': 22000, 'Reefer Degree': '-18C', 'IMO Class': '3' },
+        { 'Container NO.': 'EMCU8000001', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '22G1', 'Carrier': 'EMC', 'Gross WT': 2300 },
+        { 'Container NO.': 'EMCU8000002', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '22G1', 'Carrier': 'EMC', 'Gross WT': 2300 },
+        { 'Container NO.': 'EMCU8000003', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '45G1', 'Carrier': 'EMC', 'Gross WT': 3800 }
       ];
       const demo1Load = [
         { 'Container NO.': 'EMCU3344556', 'CNTR QFR': 'S', 'F/E': 'F', 'ISO Type': '40G1', 'Gross WT': 24000, 'Current Location': 'V-010282', 'Plan</br>Vessel': 'EVER DEMO' },
@@ -899,7 +938,9 @@
       ];
       const demo2Disch = [
         { 'Container NO.': 'MSCU9988776', 'CNTR QFR': 'X', 'F/E': 'F', 'ISO Type': '45P0', 'Gross WT': 35500, 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
-        { 'Container NO.': 'MSCU8877665', 'CNTR QFR': 'O', 'F/E': 'F', 'ISO Type': '42U0', 'Gross WT': 19000, 'OOG Top': 160, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 }
+        { 'Container NO.': 'MSCU8877665', 'CNTR QFR': 'O', 'F/E': 'F', 'ISO Type': '42U0', 'Gross WT': 19000, 'OOG Top': 160, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
+        { 'Container NO.': 'MSCU8000001', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '42G1', 'Carrier': 'MSC', 'Gross WT': 3700 },
+        { 'Container NO.': 'MSCU8000002', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '22G1', 'Carrier': 'MSC', 'Gross WT': 2250 }
       ];
       const demo2Load = [
         { 'Container NO.': 'MSCU1234567', 'CNTR QFR': 'S', 'F/E': 'F', 'ISO Type': '40G1', 'Gross WT': 27000, 'Current Location': 'V-050182', 'IMO Class': '8', 'Plan</br>Vessel': 'MSC SAMPLE' },
