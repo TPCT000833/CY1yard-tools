@@ -471,7 +471,8 @@
         const qfrRaw = String(getField(row, ['CNTR QFR', 'QFR']) ?? '').trim().toUpperCase();
         const feRaw = String(getField(row, ['F/E', 'FE', 'Full/Empty']) ?? '').trim().toUpperCase();
         const isoUpper = String(getField(row, ['ISO Type', 'ISOType', 'ISO']) ?? '').trim().toUpperCase();
-        const carrier = String(getField(row, ['Carrier', 'OPR', 'Operator', 'Line']) ?? '').trim().toUpperCase() || 'UNKNOWN';
+        const rawOwner = String(getField(row, ['CNTR Owner', 'CNTR_Owner', 'Owner', 'Container Owner']) ?? '').trim().toUpperCase() || 'UNKNOWN';
+        const owner = ['EGH', 'EMA', 'EMC', 'EMS'].includes(rawOwner) ? 'EMC' : rawOwner;
         const grossWt = toNum(getField(row, ['Gross WT', 'GrossWT', 'Weight', 'WT']));
         const currLoc = String(getField(row, ['Current Location', 'CurrentLocation', 'Location', 'Loc']) ?? '').trim();
         const imoClass = String(getField(row, ['IMO Class', 'IMOClass', 'IMO', 'IMD', 'IMDG', 'DG', 'UNNO']) ?? '').trim();
@@ -486,11 +487,10 @@
         if (imoClass) buckets.dg.push({ ...item, note: `IMO: ${imoClass}` });
         if (reeferDeg) buckets.rf.push({ ...item, note: `Reefer: ${reeferDeg}` });
         if (feRaw === 'E') {
-          buckets.empty.push({ ...item, note: `空櫃 (${carrier}/${isoUpper || '-'})` });
-          if (type === 'discharge') {
-            const key = `${carrier}/${isoUpper || '-'}`;
-            emptyCarrierIsoCount[key] = (emptyCarrierIsoCount[key] || 0) + 1;
-          }
+          buckets.empty.push({ ...item, note: `空櫃 (${owner}/${isoUpper || '-'})` });
+          // 卸船與裝船皆統計 CNTR Owner/ISO 數量
+          const key = `${owner}/${isoUpper || '-'}`;
+          emptyCarrierIsoCount[key] = (emptyCarrierIsoCount[key] || 0) + 1;
         }
 
         if (oogInfo.isOog) {
@@ -664,7 +664,8 @@
               <span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold font-mono">X:${qc.X || 0}</span>
               <span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold font-mono">U:${qc.U || 0}</span>
             </div>`;
-        } else if (d.key === 'empty' && sideLabel === '卸船') {
+        } else if (d.key === 'empty') {
+          // 卸船與裝船空櫃皆顯示 CNTR Owner/ISO/數量
           const entries = Object.entries(analysis.emptyCarrierIsoCount || {}).sort((a, b) => b[1] - a[1]);
           if (entries.length > 0) {
             extraHtml = `
@@ -926,9 +927,9 @@
         { 'Container NO.': 'EGHU3344556', 'CNTR QFR': 'I', 'F/E': 'F', 'ISO Type': '42U0', 'Gross WT': 35000, 'OOG Top': 0, 'OOG Left': 10, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
         { 'Container NO.': 'EGHU4455667', 'CNTR QFR': 'I', 'F/E': 'F', 'ISO Type': '42P0', 'Gross WT': 36000, 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
         { 'Container NO.': 'EGHU5566778', 'CNTR QFR': 'O', 'F/E': 'F', 'ISO Type': '40R1', 'Gross WT': 22000, 'Reefer Degree': '-18C', 'IMO Class': '3' },
-        { 'Container NO.': 'EMCU8000001', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '22G1', 'Carrier': 'EMC', 'Gross WT': 2300 },
-        { 'Container NO.': 'EMCU8000002', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '22G1', 'Carrier': 'EMC', 'Gross WT': 2300 },
-        { 'Container NO.': 'EMCU8000003', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '45G1', 'Carrier': 'EMC', 'Gross WT': 3800 }
+        { 'Container NO.': 'EMCU8000001', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '22G1', 'CNTR Owner': 'EMC', 'Gross WT': 2300 },
+        { 'Container NO.': 'EMCU8000002', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '22G1', 'CNTR Owner': 'EMC', 'Gross WT': 2300 },
+        { 'Container NO.': 'EMCU8000003', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '45G1', 'CNTR Owner': 'EMC', 'Gross WT': 3800 }
       ];
       const demo1Load = [
         { 'Container NO.': 'EMCU3344556', 'CNTR QFR': 'S', 'F/E': 'F', 'ISO Type': '40G1', 'Gross WT': 24000, 'Current Location': 'V-010282', 'Plan</br>Vessel': 'EVER DEMO' },
@@ -939,12 +940,12 @@
       const demo2Disch = [
         { 'Container NO.': 'MSCU9988776', 'CNTR QFR': 'X', 'F/E': 'F', 'ISO Type': '45P0', 'Gross WT': 35500, 'OOG Top': 0, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
         { 'Container NO.': 'MSCU8877665', 'CNTR QFR': 'O', 'F/E': 'F', 'ISO Type': '42U0', 'Gross WT': 19000, 'OOG Top': 160, 'OOG Left': 0, 'OOG Right': 0, 'OOG Front': 0, 'OOG Back': 0 },
-        { 'Container NO.': 'MSCU8000001', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '42G1', 'Carrier': 'MSC', 'Gross WT': 3700 },
-        { 'Container NO.': 'MSCU8000002', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '22G1', 'Carrier': 'MSC', 'Gross WT': 2250 }
+        { 'Container NO.': 'MSCU8000001', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '42G1', 'CNTR Owner': 'MSC', 'Gross WT': 3700 },
+        { 'Container NO.': 'MSCU8000002', 'CNTR QFR': 'M', 'F/E': 'E', 'ISO Type': '22G1', 'CNTR Owner': 'MSC', 'Gross WT': 2250 }
       ];
       const demo2Load = [
         { 'Container NO.': 'MSCU1234567', 'CNTR QFR': 'S', 'F/E': 'F', 'ISO Type': '40G1', 'Gross WT': 27000, 'Current Location': 'V-050182', 'IMO Class': '8', 'Plan</br>Vessel': 'MSC SAMPLE' },
-        { 'Container NO.': 'MSCU7654321', 'CNTR QFR': 'O', 'F/E': 'E', 'ISO Type': '40G1', 'Gross WT': 3800, 'Current Location': 'GATE-IN', 'Plan</br>Vessel': 'MSC SAMPLE' }
+        { 'Container NO.': 'MSCU7654321', 'CNTR QFR': 'O', 'F/E': 'E', 'ISO Type': '40G1', 'CNTR Owner': 'MSC', 'Gross WT': 3800, 'Current Location': 'GATE-IN', 'Plan</br>Vessel': 'MSC SAMPLE' }
       ];
 
       vessels = [
