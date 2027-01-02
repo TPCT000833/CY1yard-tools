@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>自動信件生成工具</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- SheetJS (解析 Excel / CSV) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, 'Microsoft JhengHei', sans-serif; }
+    .mail-tab-active { background-color: #0f172a; color: #ffffff; border-color: #0f172a; }
+    .mail-tab-inactive { background-color: #ffffff; color: #475569; border-color: #cbd5e1; }
+    .mail-tab-inactive:hover { background-color: #f1f5f9; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- 頂部導覽列 -->
+  <header class="bg-slate-900 text-white shadow-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <h1 class="text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2">
+          <svg class="w-6 h-6 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+          </svg>
+          自動信件生成工具
+        </h1>
+        <p class="text-xs text-slate-300 mt-0.5">上傳 Excel / CSV 自動解析資料並生成標準回信格式，支援一鍵複製與多種類信件切換</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="home.html" class="px-3 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1">
+          ← 返回大廳
+        </a>
+        <button id="btnDemo" class="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-xs sm:text-sm font-semibold transition shadow-sm">
+          載入範例資料
+        </button>
+        <button id="btnClear" class="hidden px-3 py-2 rounded-lg bg-slate-700 hover:bg-rose-600 text-white text-xs sm:text-sm font-semibold transition">
+          清空資料
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <!-- 信件類型切換列 -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="text-xs font-bold text-slate-500 mr-1">信件類型：</span>
+        <button type="button" onclick="switchTemplate('pti_ok')" id="tab_pti_ok" class="px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold transition mail-tab-active">
+          PTI-OK 回信
+        </button>
+        <button type="button" onclick="switchTemplate('coming_soon')" id="tab_coming_soon" class="px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold transition mail-tab-inactive opacity-70">
+          ＋ 新增類型（預留）
+        </button>
+      </div>
+      <div id="parsedCountBadge" class="text-xs font-semibold text-slate-500">尚未載入檔案</div>
+    </section>
+
+    <!-- 上傳區塊 -->
+    <section id="dropZone" class="bg-white rounded-2xl border-2 border-dashed border-slate-300 hover:border-emerald-400 transition p-6 text-center shadow-sm cursor-pointer">
+      <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+      <div class="mx-auto w-11 h-11 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mb-2.5">
+        <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+        </svg>
+      </div>
+      <h2 class="text-sm sm:text-base font-bold text-slate-800">拖曳或點擊上傳 Excel / CSV 檔案（櫃場儲區貨櫃清單）</h2>
+      <p class="text-xs text-slate-500 mt-1">自動支援 <code>CntrNo</code>、<code>Type</code>、<code>F_E</code>、<code>OP_QFR</code>、<code>Block</code>、<code>Position</code>、<code>Carrier</code>、<code>Remark</code>、<code>GRADE</code> 等欄位（自動偵測 UTF-8 / Big5）</p>
+    </section>
+
+    <!-- 主內容區：左側設定 & 資料預覽｜右側信件生成結果 -->
+    <div id="workspace" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- 左側：設定面板 -->
+      <section class="lg:col-span-5 space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+            <h3 class="text-sm font-extrabold text-slate-800">信件格式設定</h3>
+            <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 cursor-pointer">
+              <input id="chkOnlyPtiOk" type="checkbox" checked class="rounded text-emerald-600 focus:ring-emerald-500" />
+              僅抓取 Remark 含 PTI-OK
+            </label>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">輸出模式</label>
+            <select id="outputMode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+              <option value="table">HTML 表格（適合貼到 Outlook / Gmail）</option>
+              <option value="text">純文字清單（適合直接貼上或 LINE 傳送）</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">信件主旨</label>
+            <input id="mailSubject" type="text" value="【PTI-OK 通知】儲區已完成 PTI 貨櫃清單（共 {COUNT} 櫃）" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">開頭問候語</label>
+            <textarea id="mailGreeting" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">Dear Sir,</textarea>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">表格後說明文字</label>
+            <textarea id="mailFooter" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">已翻整完成</textarea>
+          </div>
+
+          <!-- 簽名檔管理與下拉選單 -->
+          <div class="border-t border-slate-100 pt-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <label for="sigSelect" class="text-xs font-bold text-slate-700">簽名檔選擇</label>
+              <div class="flex items-center gap-1.5">
+                <button type="button" id="btnSigNew" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition">＋ 新增</button>
+                <button type="button" id="btnSigDelete" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-bold transition">刪除</button>
+              </div>
+            </div>
+            <select id="sigSelect" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"></select>
+            <input id="sigNameInput" type="text" placeholder="簽名檔名稱（例如：李文智）" class="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            <textarea id="sigContentInput" rows="4" placeholder="請輸入簽名檔內容..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+            <button type="button" id="btnSigSave" class="w-full py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition">儲存 / 更新目前簽名檔</button>
+          </div>
+
+          <div>
+            <div class="text-xs font-bold text-slate-600 mb-2">顯示欄位（勾選放入信件）</div>
+            <div id="columnCheckboxes" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs"></div>
+          </div>
+        </div>
+
+        <!-- 摘要統計 -->
+        <div id="summaryCard" class="hidden bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
+          <div class="text-xs font-bold text-emerald-800 mb-2">符合條件統計</div>
+          <div id="summaryStats" class="flex flex-wrap gap-2 text-xs"></div>
+        </div>
+      </section>
+
+      <!-- 右側：即時信件預覽與一鍵複製 -->
+      <section class="lg:col-span-7 flex flex-col gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col flex-1">
+          <div class="px-5 py-3.5 bg-slate-800 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold">回信內容預覽</h3>
+              <p class="text-[11px] text-slate-300 mt-0.5">點擊右方按鈕即可複製主旨或整封信件內容</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button id="btnCopySubject" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold transition">
+                複製主旨
+              </button>
+              <button id="btnCopyBody" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold transition shadow-sm">
+                一鍵複製信件內文
+              </button>
+            </div>
+          </div>
+
+          <div class="p-4 border-b border-slate-100 bg-slate-50 text-xs">
+            <span class="font-bold text-slate-500">主旨：</span>
+            <span id="previewSubject" class="font-bold text-slate-900"></span>
+          </div>
+
+          <!-- 預覽容器 -->
+          <div id="previewContainer" class="p-5 flex-1 overflow-auto min-h-[260px] text-sm leading-relaxed text-slate-800">
+            <div class="h-full flex items-center justify-center text-slate-400 text-xs sm:text-sm py-12">
+              請先上傳 Excel / CSV 檔案，或點擊右上角「載入範例資料」
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 提示訊息框 -->
+    <div id="toastBox" class="hidden fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-semibold text-white bg-slate-900 transition"></div>
+  </main>
+
+  <script>
+    // ==================== 全域狀態 ====================
+    let rawRows = [];
+    let currentTemplate = 'pti_ok';
+
+    // 可勾選欄位定義（預設勾選與順序對齊截圖）
+    const AVAILABLE_COLUMNS = [
+      { key: 'CntrNo', label: 'CntrNo', defaultOn: true },
+      { key: 'Type', label: 'Type', defaultOn: true },
+      { key: 'F_E', label: 'F_E', defaultOn: true },
+      { key: 'Block', label: 'Block', defaultOn: true },
+      { key: 'Position', label: 'Position', defaultOn: true },
+      { key: 'Carrier', label: 'Carrier', defaultOn: true },
+      { key: 'Remark', label: 'Remark', defaultOn: true },
+      { key: 'GRADE', label: 'GRADE', defaultOn: true },
+      { key: 'HOLD', label: 'HOLD', defaultOn: true },
+      { key: 'No', label: 'No', defaultOn: false },
+      { key: 'OP_QFR', label: 'OP_QFR', defaultOn: false },
+      { key: 'OD', label: 'OD', defaultOn: false },
+      { key: 'PO_LAST_ARRI_TIME', label: '進場時間', defaultOn: false }
+    ];
+
+    const selectedCols = new Set(AVAILABLE_COLUMNS.filter(c => c.defaultOn).map(c => c.key));
+
+    // ==================== 共用工具函式 ====================
+    function showToast(msg, isError = false) {
+      const box = document.getElementById('toastBox');
+      if (!box) return;
+      box.textContent = msg;
+      box.className = `fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-semibold text-white transition ${isError ? 'bg-rose-600' : 'bg-slate-900'}`;
+      box.classList.remove('hidden');
+      clearTimeout(box._timer);
+      box._timer = setTimeout(() => box.classList.add('hidden'), 3200);
+    }
+
+    function normalizeKey(k) {
+      return String(k || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
+
+    function getField(row, candidates) {
+      if (!row || typeof row !== 'object') return '';
+      const keys = Object.keys(row);
+      for (const cand of candidates) {
+        const nc = normalizeKey(cand);
+        const found = keys.find(k => normalizeKey(k) === nc);
+        if (found !== undefined && row[found] !== undefined && row[found] !== null) {
+          return String(row[found]).trim();
+        }
+      }
+      return '';
+    }
+
+    // 還原被 Excel 誤判為日期序號的儲位 (如 53056 -> 45-4-4)
+    function formatPosition(val) {
+      const s = String(val ?? '').trim();
+      if (!s) return '';
+      // 若為 4~5 位純數字（Excel 日期序號）
+      if (/^\d{4,5}$/.test(s)) {
+        const num = parseInt(s, 10);
+        const dt = new Date(Math.round((num - 25569) * 86400 * 1000));
+        if (!isNaN(dt.getTime())) {
+          const yy = dt.getUTCFullYear() % 100;
+          const m = dt.getUTCMonth() + 1;
+          const d = dt.getUTCDate();
+          return `${yy}-${m}-${d}`;
+        }
+      }
+      // 若為 YYYY/M/D 或 YYYY-M-D
+      const ymd = s.match(/^(\d{2,4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+      if (ymd) {
+        const yy = parseInt(ymd[1], 10) % 100;
+        const m = parseInt(ymd[2], 10);
+        const d = parseInt(ymd[3], 10);
+        return `${yy}-${m}-${d}`;
+      }
+      return s;
+    }
+
+    window.switchTemplate = function (tplId) {
+      if (tplId === 'coming_soon') {
+        showToast('此類型尚在規劃中，歡迎隨時提供下一種回信格式！');
+        return;
+      }
+      currentTemplate = tplId;
+      document.querySelectorAll('[id^="tab_"]').forEach(btn => {
+        btn.classList.remove('mail-tab-active');
+        btn.classList.add('mail-tab-inactive');
+      });
+      const activeBtn = document.getElementById('tab_' + tplId);
+      if (activeBtn) {
+        activeBtn.classList.remove('mail-tab-inactive');
+        activeBtn.classList.add('mail-tab-active');
+      }
+      renderPreview();
+    };
+
+    function renderColumnCheckboxes() {
+      const box = document.getElementById('columnCheckboxes');
+      if (!box) return;
+      box.innerHTML = AVAILABLE_COLUMNS.map(col => `
+        <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+          <input type="checkbox" value="${col.key}" ${selectedCols.has(col.key) ? 'checked' : ''} class="rounded text-emerald-600 focus:ring-emerald-500 col-chk" />
+          <span class="text-slate-700 font-medium">${col.label}</span>
+        </label>
+      `).join('');
+      box.querySelectorAll('.col-chk').forEach(chk => {
+        chk.addEventListener('change', e => {
+          if (e.target.checked) selectedCols.add(e.target.value);
+          else selectedCols.delete(e.target.value);
+          renderPreview();
+        });
+      });
+    }
+
+    // ==================== 簽名檔管理（localStorage） ====================
+    const SIG_STORAGE_KEY = 'auto_mail_signatures_v1';
+    const DEFAULT_SIGNATURES = [
+      {
+        id: 'sig_default_1',
+        name: '李文智 (範例)',
+        content: '現業部/櫃場一課\n李文智 wenjhih_lee\nTel : 02-7727-1888#7756\n台北港貨櫃碼頭股份有限公司'
+      }
+    ];
+    let signatures = [];
+    let activeSigId = '';
+
+    function loadSignatures() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SIG_STORAGE_KEY) || 'null');
+        if (Array.isArray(saved) && saved.length > 0) {
+          signatures = saved;
+        } else {
+          signatures = DEFAULT_SIGNATURES.map(s => ({ ...s }));
+        }
+      } catch (e) {
+        signatures = DEFAULT_SIGNATURES.map(s => ({ ...s }));
+      }
+      activeSigId = signatures[0] ? signatures[0].id : '';
+      renderSignatureSelect();
+    }
+
+    function saveSignaturesToStorage() {
+      try {
+        localStorage.setItem(SIG_STORAGE_KEY, JSON.stringify(signatures));
+      } catch (e) {
+        console.warn('無法寫入 localStorage', e);
+      }
+    }
+
+    function renderSignatureSelect() {
+      const sel = document.getElementById('sigSelect');
+      sel.innerHTML = signatures.map(s =>
+        `<option value="${s.id}" ${s.id === activeSigId ? 'selected' : ''}>${s.name}</option>`
+      ).join('') + `<option value="">（不使用簽名檔）</option>`;
+
+      const current = signatures.find(s => s.id === activeSigId);
+      document.getElementById('sigNameInput').value = current ? current.name : '';
+      document.getElementById('sigContentInput').value = current ? current.content : '';
+    }
+
+    function getFilteredRows() {
+      const onlyPtiOk = document.getElementById('chkOnlyPtiOk').checked;
+      return rawRows
+        .map((r, idx) => {
+          const cntrNo = getField(r, ['CntrNo', 'Container NO.', 'ContainerNo']);
+          if (!cntrNo) return null;
+          const block = getField(r, ['Block']);
+          const pos = formatPosition(getField(r, ['Position']));
+          const remark = getField(r, ['Remark']);
+          const no = getField(r, ['No']) || String(idx + 1);
+          return {
+            No: no,
+            CntrNo: cntrNo,
+            Type: getField(r, ['Type', 'ISO Type']),
+            F_E: getField(r, ['F_E', 'F/E']),
+            OP_QFR: getField(r, ['OP_QFR']),
+            OD: getField(r, ['OD']),
+            PO_LAST_ARRI_TIME: getField(r, ['PO_LAST_ARRI_TIME']),
+            Block: block,
+            Position: pos,
+            Carrier: getField(r, ['Carrier', 'Carri_G']),
+            Remark: remark,
+            GRADE: getField(r, ['GRADE']),
+            HOLD: getField(r, ['HOLD'])
+          };
+        })
+        .filter(Boolean)
+        .filter(item => !onlyPtiOk || item.Remark.toUpperCase().includes('PTI-OK'));
+    }
+
+    // ==================== 預覽渲染 ====================
+    function renderPreview() {
+      const rows = getFilteredRows();
+      const count = rows.length;
+      const mode = document.getElementById('outputMode').value;
+
+      const subjectTpl = document.getElementById('mailSubject').value || '';
+      const greetingTpl = document.getElementById('mailGreeting').value || '';
+      const footerTpl = document.getElementById('mailFooter').value || '';
+      const sigContent = activeSigId ? (document.getElementById('sigContentInput').value || '').trim() : '';
+
+      const subject = subjectTpl.replace(/\{COUNT\}/g, count);
+      const greeting = greetingTpl.replace(/\{COUNT\}/g, count);
+      const footer = footerTpl.replace(/\{COUNT\}/g, count);
+
+      document.getElementById('previewSubject').textContent = subject;
+      document.getElementById('parsedCountBadge').textContent = rawRows.length > 0
+        ? `原始 ${rawRows.length} 筆｜符合條件 ${count} 筆`
+        : '尚未載入檔案';
+      document.getElementById('btnClear').classList.toggle('hidden', rawRows.length === 0);
+
+      // 更新摘要統計
+      const summaryCard = document.getElementById('summaryCard');
+      if (count > 0) {
+        const carrierCounts = {};
+        for (const r of rows) {
+          const c = r.Carrier || '未知';
+          carrierCounts[c] = (carrierCounts[c] || 0) + 1;
+        }
+        document.getElementById('summaryStats').innerHTML =
+          `<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold">總計 ${count} 櫃</span>` +
+          Object.entries(carrierCounts).map(([c, n]) =>
+            `<span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold">${c}: <b class="font-mono">${n}</b></span>`
+          ).join('');
+        summaryCard.classList.remove('hidden');
+      } else {
+        summaryCard.classList.add('hidden');
+      }
+
+      const container = document.getElementById('previewContainer');
+      if (count === 0) {
+        container.innerHTML = `<div class="h-full flex items-center justify-center text-slate-400 text-xs sm:text-sm py-12">目前無符合條件的資料，請上傳檔案或取消勾選篩選條件</div>`;
+        return;
+      }
+
+      const activeCols = AVAILABLE_COLUMNS.filter(c => selectedCols.has(c.key));
+      if (activeCols.length === 0) {
+        container.innerHTML = `<div class="text-center text-rose-500 text-xs py-8">請至少勾選一個顯示欄位</div>`;
+        return;
+      }
+
+      if (mode === 'table') {
+        const escHtml = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
+        const cellStyle = "border:1px solid #000000;mso-border-alt:solid windowtext .5pt;padding:4px 8px;background:#ffffff;text-align:left;font-size:13px;font-weight:normal;font-family:'Times New Roman','Microsoft JhengHei',serif;";
+        const ths = activeCols.map(c => `<td style="${cellStyle}">${c.label}</td>`).join('');
+        const trs = rows.map(r => `<tr>${activeCols.map(c => `<td style="${cellStyle}">${r[c.key] || ''}</td>`).join('')}</tr>`).join('');
+        const sigHtml = sigContent ? `<div style="line-height:1.2;">&nbsp;</div><div style="line-height:1.5;font-family:'Times New Roman','Microsoft JhengHei',serif;font-size:14px;">${escHtml(sigContent)}</div>` : '';
+        container.innerHTML = `
+          <div id="copyTarget" style="font-family:'Times New Roman','Microsoft JhengHei',serif;font-size:14px;color:#000000;">
+            <div>${escHtml(greeting)}</div>
+            <div style="line-height:1.2;">&nbsp;</div>
+            <table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;border:1px solid #000000;mso-border-alt:solid windowtext .5pt;">
+              <tbody>
+                <tr>${ths}</tr>
+                ${trs}
+              </tbody>
+            </table>
+            <div style="line-height:1.2;">&nbsp;</div>
+            <div>${escHtml(footer)}</div>
+            ${sigHtml}
+          </div>`;
+      } else {
+        const lines = rows.map(r => activeCols.map(c => r[c.key] || '').join(' / ')).join('\n');
+        const parts = [greeting, lines, footer];
+        if (sigContent) parts.push(sigContent);
+        const fullText = parts.filter(Boolean).join('\n\n');
+        container.innerHTML = `<pre id="copyTarget" class="whitespace-pre-wrap font-mono text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl p-4 text-slate-800">${fullText}</pre>`;
+      }
+    }
+
+    // ==================== 檔案解析 ====================
+    async function handleFile(file) {
+      if (!file) return;
+      if (typeof XLSX === 'undefined') {
+        showToast('解析引擎 (SheetJS) 尚未載入，請檢查網路連線', true);
+        return;
+      }
+      try {
+        let wb;
+        if (/\.csv$/i.test(file.name)) {
+          const buf = await file.arrayBuffer();
+          let text = new TextDecoder('utf-8').decode(buf);
+          // 若出現亂碼符號則改用 Big5 (Excel 常見台灣匯出格式)
+          if (text.includes('\uFFFD')) {
+            text = new TextDecoder('big5').decode(buf);
+          }
+          wb = XLSX.read(text, { type: 'string' });
+        } else {
+          const buf = await file.arrayBuffer();
+          wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+        }
+        const firstSheet = wb.Sheets[wb.SheetNames[0]];
+        rawRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '', raw: true });
+        renderPreview();
+        showToast(`已成功讀取 ${rawRows.length} 筆資料！`);
+      } catch (err) {
+        console.error(err);
+        showToast(`解析失敗：${err.message || err}`, true);
+      }
+    }
+
+    // 載入截圖中的兩筆範例資料
+    function loadDemoData() {
+      rawRows = [
+        {
+          No: '1', CntrNo: 'EMCU5817897', Type: '22R1', F_E: 'E', OP_QFR: 'GI', IOX: 'U',
+          PO_LAST_ARRI_TIME: '2026/12/7 下午 02:26:44', OD: '26', Block: 'C2', Position: '45-4-4',
+          Carrier: 'EMC', Carri_G: 'EMC', DMG_Wash_Loc: 'N - N - Y', ERASED: 'N', Remark: 'PTI-OK', GRADE: 'A', HOLD: ''
+        },
+        {
+          No: '2', CntrNo: 'SEGU9875595', Type: '22R1', F_E: 'E', OP_QFR: 'EA', IOX: 'U',
+          PO_LAST_ARRI_TIME: '2026/12/30 下午 04:03:34', OD: '3', Block: 'C2', Position: '45-2-4',
+          Carrier: 'WHL', Carri_G: 'WHL', DMG_Wash_Loc: '', ERASED: 'N', Remark: 'PTI-OK', GRADE: 'A', HOLD: ''
+        }
+      ];
+      renderPreview();
+      showToast('已載入範例資料（共 2 筆 PTI-OK）');
+    }
+
+    // ==================== 複製功能（相容 iFrame） ====================
+    function copyPlainText(text, successMsg) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(successMsg);
+      } catch (e) {
+        showToast('複製失敗，請手動選取複製', true);
+      }
+      document.body.removeChild(ta);
+    }
+
+    function copyMailBody() {
+      const target = document.getElementById('copyTarget');
+      if (!target) {
+        showToast('目前沒有可複製的信件內容', true);
+        return;
+      }
+      const range = document.createRange();
+      range.selectNodeContents(target);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      try {
+        document.execCommand('copy');
+        showToast('已複製信件內容！可直接貼到 Outlook / Gmail');
+      } catch (e) {
+        showToast('複製失敗，請手動選取複製', true);
+      }
+      sel.removeAllRanges();
+    }
+
+    // ==================== 事件綁定 ====================
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', e => { handleFile(e.target.files[0]); fileInput.value = ''; });
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('border-emerald-500', 'bg-emerald-50'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-emerald-500', 'bg-emerald-50'));
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropZone.classList.remove('border-emerald-500', 'bg-emerald-50');
+      handleFile(e.dataTransfer.files[0]);
+    });
+
+    ['chkOnlyPtiOk', 'outputMode', 'mailSubject', 'mailGreeting', 'mailFooter'].forEach(id => {
+      document.getElementById(id).addEventListener('input', renderPreview);
+      document.getElementById(id).addEventListener('change', renderPreview);
+    });
+
+    document.getElementById('btnDemo').addEventListener('click', loadDemoData);
+    document.getElementById('btnClear').addEventListener('click', () => {
+      rawRows = [];
+      renderPreview();
+      showToast('已清空資料');
+    });
+    document.getElementById('btnCopySubject').addEventListener('click', () => {
+      const subj = document.getElementById('previewSubject').textContent;
+      copyPlainText(subj, '已複製信件主旨！');
+    });
+    document.getElementById('btnCopyBody').addEventListener('click', copyMailBody);
+
+    // 簽名檔事件綁定
+    document.getElementById('sigSelect').addEventListener('change', e => {
+      activeSigId = e.target.value;
+      const current = signatures.find(s => s.id === activeSigId);
+      document.getElementById('sigNameInput').value = current ? current.name : '';
+      document.getElementById('sigContentInput').value = current ? current.content : '';
+      renderPreview();
+    });
+    document.getElementById('sigContentInput').addEventListener('input', renderPreview);
+    document.getElementById('btnSigNew').addEventListener('click', () => {
+      const newId = 'sig_' + Date.now();
+      signatures.push({ id: newId, name: '新簽名檔', content: '' });
+      activeSigId = newId;
+      saveSignaturesToStorage();
+      renderSignatureSelect();
+      document.getElementById('sigNameInput').focus();
+      renderPreview();
+      showToast('已建立新簽名檔，請填寫名稱與內容後按「儲存」');
+    });
+    document.getElementById('btnSigSave').addEventListener('click', () => {
+      const name = (document.getElementById('sigNameInput').value || '').trim();
+      const content = document.getElementById('sigContentInput').value || '';
+      if (!name) {
+        showToast('請輸入簽名檔名稱', true);
+        return;
+      }
+      const existing = signatures.find(s => s.id === activeSigId);
+      if (existing) {
+        existing.name = name;
+        existing.content = content;
+      } else {
+        const newId = 'sig_' + Date.now();
+        signatures.push({ id: newId, name, content });
+        activeSigId = newId;
+      }
+      saveSignaturesToStorage();
+      renderSignatureSelect();
+      renderPreview();
+      showToast(`已儲存簽名檔「${name}」！`);
+    });
+    document.getElementById('btnSigDelete').addEventListener('click', () => {
+      if (!activeSigId) return;
+      signatures = signatures.filter(s => s.id !== activeSigId);
+      activeSigId = signatures[0] ? signatures[0].id : '';
+      saveSignaturesToStorage();
+      renderSignatureSelect();
+      renderPreview();
+      showToast('已刪除該簽名檔');
+    });
+
+    loadSignatures();
+    renderColumnCheckboxes();
+    renderPreview();
+  </script>
+</body>
+</html>
